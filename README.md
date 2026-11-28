@@ -87,8 +87,8 @@ version (dirs with minversion/maxversion in `repository.notoco.univ`):
 | `kodi21/ng/pvr.notoco.tv` | 21 Omega, PVR API 8 | Amlogic-ng, 32-bit arm | `x.y.z~ng` |
 
 Copy `install-notoco/pvr.notoco.tv` (addon.xml, icon, resources, service.py,
-`pvr.notoco.tv.so.<version>`) to its folder (for ng, add `~ng` to the add-on version) and run
-`generator.py` in univ.
+`pvr.notoco.tv.so.<version>`) to its folder (for ng, add `~ng` to the add-on version) and rebuild
+the repository indexes and zips.
 
 The add-on is limited to CoreELEC in two ways:
 - it imports `service.coreelec.settings`, which exists nowhere else;
