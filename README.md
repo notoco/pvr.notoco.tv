@@ -26,7 +26,7 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
 
 1. Kodi: Settings → System → Add-ons → enable "Unknown sources".
 2. Settings → File manager → Add source → `https://notoco.github.io/univ/`.
-3. Add-ons → Install from zip file → that source → `repository.notoco.univ19.zip`.
+3. Add-ons → Install from zip file → that source → `repository.notoco.univ.zip`.
 4. Install from repository → Notoco Univ Repo → PVR clients → Notoco TV.
 
 Kodi installs FFmpeg Tools from the CoreELEC repository together with the add-on.
