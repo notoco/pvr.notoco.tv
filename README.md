@@ -78,7 +78,7 @@ without restarting Kodi.
 ## Release
 
 The packages live in [notoco/univ](https://github.com/notoco/univ), in a repository for each Kodi
-version (dirs with minversion/maxversion in `repository.notoco.univ19`):
+version (dirs with minversion/maxversion in `repository.notoco.univ`):
 
 | Folder in univ | Kodi | CoreELEC | Version |
 | --- | --- | --- | --- |
