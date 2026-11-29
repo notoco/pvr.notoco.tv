@@ -357,10 +357,15 @@ PVR_ERROR Client::GetEPGForChannel(int channelUid, time_t start, time_t end, kod
     tag.SetGenreType(programme.genreType ? programme.genreType : EPG_GENRE_USE_STRING);
     tag.SetGenreSubType(EPG_GENRE_USE_STRING);
     tag.SetGenreDescription(programme.genre);
-    tag.SetSeriesNumber(EPG_TAG_INVALID_SERIES_EPISODE);
-    tag.SetEpisodeNumber(EPG_TAG_INVALID_SERIES_EPISODE);
+    tag.SetSeriesNumber(programme.season);
+    tag.SetEpisodeNumber(programme.episode);
     tag.SetEpisodePartNumber(EPG_TAG_INVALID_SERIES_EPISODE);
-    tag.SetFlags(EPG_TAG_FLAG_UNDEFINED);
+    tag.SetYear(programme.year);
+    tag.SetParentalRating(programme.parentalRating);
+    tag.SetStarRating(programme.starRating);
+    tag.SetCast(programme.cast);
+    tag.SetDirector(programme.director);
+    tag.SetFlags(programme.finale ? EPG_TAG_FLAG_IS_FINALE : EPG_TAG_FLAG_UNDEFINED);
     results.Add(tag);
   }
   return PVR_ERROR_NO_ERROR;

@@ -30,11 +30,21 @@ struct Programme
   std::string genre;
   int genreType = 0; // Kodi's EPG_EVENT_CONTENTMASK_* of the genre (the guide colours), 0 unknown
   std::string icon;
+  std::string cast;     // actors' names, EPG_STRING_TOKEN_SEPARATOR between them
+  std::string director; // the same
+  int year = 0;
+  int season = -1; // -1 unknown (EPG_TAG_INVALID_SERIES_EPISODE)
+  int episode = -1;
+  int parentalRating = 0; // age, 0 unknown or for everyone
+  int starRating = 0;     // 0-10, 0 unknown
+  bool finale = false;    // the last episode of a season ("-ost.")
 
   bool operator==(const Programme& other) const
   {
     return start == other.start && end == other.end && title == other.title && episodeName == other.episodeName &&
-           plot == other.plot && genre == other.genre && icon == other.icon;
+           plot == other.plot && genre == other.genre && icon == other.icon && cast == other.cast &&
+           director == other.director && year == other.year && season == other.season && episode == other.episode &&
+           parentalRating == other.parentalRating && starRating == other.starRating && finale == other.finale;
   }
 };
 

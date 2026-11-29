@@ -41,6 +41,49 @@ std::string CacheFile(const std::string& url)
 }
 
 // XMLTV time: 20261127180000 +0100
+constexpr size_t MAX_ACTORS = 8; // the guide's cast lists up to 40 roles, the info shows a few
+
+// <episode-num system="onscreen">: "S6E68", "S1 E4", "S1E2/3", "E991", "S1", "3", "S3E10-ost." (ost.: the last one)
+void ParseEpisode(const char* text, int& season, int& episode, bool& finale)
+{
+  const char* cursor = text;
+  while (*cursor == ' ')
+    ++cursor;
+  if (*cursor == 'S' || *cursor == 's')
+  {
+    season = std::atoi(++cursor);
+    while (std::isdigit(static_cast<unsigned char>(*cursor)) || *cursor == ' ')
+      ++cursor;
+  }
+  if (*cursor == 'E' || *cursor == 'e')
+    ++cursor;
+  if (std::isdigit(static_cast<unsigned char>(*cursor)))
+    episode = std::atoi(cursor);
+  finale = std::strstr(text, "ost.") != nullptr;
+}
+
+// the names of <actor>/<director>: "Frank Moses - Bruce Willis" (role - actor) keeps the actor
+std::string Credits(const pugi::xml_node& credits, const char* role, size_t limit)
+{
+  std::string names;
+  size_t count = 0;
+  for (const pugi::xml_node person : credits.children(role))
+  {
+    std::string name = person.text().as_string();
+    const size_t dash = name.rfind(" - ");
+    if (dash != std::string::npos)
+      name.erase(0, dash + 3);
+    if (name.empty())
+      continue;
+    if (!names.empty())
+      names += EPG_STRING_TOKEN_SEPARATOR;
+    names += name;
+    if (++count == limit)
+      break;
+  }
+  return names;
+}
+
 time_t ParseTime(const char* text)
 {
   std::tm parts{};
@@ -223,6 +266,22 @@ private:
     programme.genre = node.child("category").text().as_string();
     programme.genreType = GenreType(programme.genre);
     programme.icon = node.child("icon").attribute("src").as_string();
+    // details for Kodi's programme information: <date>2010</date>, <rating><value>12+</value>,
+    // <star-rating><value>6/10</value>, <credits>
+    programme.year = std::atoi(node.child("date").text().as_string());
+    if (programme.year < 1900)
+      programme.year = 0;
+    programme.parentalRating = std::atoi(node.child("rating").child("value").text().as_string());
+    int stars = 0;
+    int scale = 0;
+    if (std::sscanf(node.child("star-rating").child("value").text().as_string(), "%d/%d", &stars, &scale) == 2 &&
+        scale > 0)
+      programme.starRating = std::clamp(stars * 10 / scale, 0, 10);
+    const pugi::xml_node credits = node.child("credits");
+    programme.cast = Credits(credits, "actor", MAX_ACTORS);
+    programme.director = Credits(credits, "director", 2);
+    if (const pugi::xml_node number = node.find_child_by_attribute("episode-num", "system", "onscreen"))
+      ParseEpisode(number.text().as_string(), programme.season, programme.episode, programme.finale);
     if (programme.start > 0 && programme.end > programme.start)
       m_programmes[channel->second].push_back(std::move(programme));
   }
