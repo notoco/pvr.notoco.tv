@@ -89,10 +89,12 @@ void Client::Refresh()
         std::lock_guard<std::mutex> lock(m_mutex);
         channels = m_channels;
       }
-      if (m_guide.Load(m_guideUrl, channels, cacheFirst))
+      // Kodi rewrites its guide database for every update: only the changed channels
+      std::vector<int> changed;
+      if (m_guide.Load(m_guideUrl, channels, cacheFirst, changed))
       {
-        for (const Channel& channel : channels)
-          TriggerEpgUpdate(static_cast<unsigned int>(channel.uid));
+        for (const int uid : changed)
+          TriggerEpgUpdate(static_cast<unsigned int>(uid));
       }
       cacheFirst = false;
     }

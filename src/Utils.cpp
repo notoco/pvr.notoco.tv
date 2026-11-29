@@ -102,6 +102,9 @@ bool Download(const std::string& url, std::vector<unsigned char>& data, const st
   kodi::vfs::CFile file;
   if (!file.OpenFile(ServerUrl(url), ADDON_READ_NO_CACHE))
     return false;
+  const int64_t size = file.GetLength();
+  if (size > 0)
+    data.reserve(data.size() + static_cast<size_t>(size));
   unsigned char chunk[READ_CHUNK];
   ssize_t length;
   while (!stop && (length = file.Read(chunk, sizeof(chunk))) > 0)

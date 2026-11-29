@@ -29,6 +29,12 @@ struct Programme
   std::string genre;
   int genreType = 0; // Kodi's EPG_EVENT_CONTENTMASK_* of the genre (the guide colours), 0 unknown
   std::string icon;
+
+  bool operator==(const Programme& other) const
+  {
+    return start == other.start && end == other.end && title == other.title && episodeName == other.episodeName &&
+           plot == other.plot && genre == other.genre && icon == other.icon;
+  }
 };
 
 // Kodi's genre category of an XMLTV category text (Polish or English)
@@ -39,7 +45,8 @@ class Guide
 public:
   // downloads the guide (or reads the cached copy) and matches it to the channels; cacheFirst: a
   // copy younger than GUIDE_CACHE_HOURS is used without a download (a start, a changed list)
-  bool Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst);
+  // changed: the channels whose programmes differ from the last load (only they need Kodi's update)
+  bool Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst, std::vector<int>& changed);
   // programmes of a channel overlapping a time range
   std::vector<Programme> Get(int channelUid, time_t from, time_t to);
   // the programme of a channel starting at a time

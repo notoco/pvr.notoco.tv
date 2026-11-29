@@ -35,6 +35,28 @@ unsigned char NullPacketByte(int64_t index)
   const int64_t inPacket = index % TS_PACKET;
   return inPacket < 4 ? header[inPacket] : 0xFF;
 }
+
+// null packets from a byte offset of the padding (it starts with a packet), copied from a ready run
+void CopyNullPackets(unsigned char* buffer, int64_t offset, int64_t length)
+{
+  constexpr int64_t RUN = TS_PACKET * 64;
+  static const std::vector<unsigned char> run = []
+  {
+    std::vector<unsigned char> packets(static_cast<size_t>(RUN * 2));
+    for (size_t index = 0; index < packets.size(); ++index)
+      packets[index] = NullPacketByte(static_cast<int64_t>(index));
+    return packets;
+  }();
+  while (length > 0)
+  {
+    const int64_t start = offset % TS_PACKET;
+    const int64_t part = std::min(length, RUN);
+    std::memcpy(buffer, run.data() + start, static_cast<size_t>(part));
+    buffer += part;
+    offset += part;
+    length -= part;
+  }
+}
 } // namespace
 
 ArchiveReader::~ArchiveReader()
@@ -302,6 +324,8 @@ void ArchiveReader::DownloadSlot(size_t index, kodi::vfs::CFile& file)
                 static_cast<long long>(length), static_cast<long long>(slotSize));
     cached.expected = length > 0 ? std::min<int64_t>(length / TS_PACKET * TS_PACKET, slotSize) : 0;
     cached.data.clear();
+    // the whole segment at once: no reallocation (a copy of megabytes under the lock Read() waits for)
+    cached.data.reserve(static_cast<size_t>(cached.expected > 0 ? cached.expected : slotSize));
   }
 
   unsigned char chunk[READ_CHUNK];
@@ -447,10 +471,7 @@ int ArchiveReader::Read(unsigned char* buffer, unsigned int size)
   // the slot and the cache entry stay: only this thread's Seek() and the Run() thread's
   // eviction (never the wanted segment) change them
   if (offset < padding)
-  {
-    for (int64_t byte = 0; byte < length; ++byte)
-      buffer[byte] = NullPacketByte(offset + byte);
-  }
+    CopyNullPackets(buffer, offset, length);
   else
     std::memcpy(buffer, m_cache[index].data.data() + (offset - padding), static_cast<size_t>(length));
   m_position += length;

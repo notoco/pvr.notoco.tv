@@ -242,7 +242,8 @@ bool Scan(const std::vector<unsigned char>& data, XmltvScanner& scanner)
 }
 } // namespace
 
-bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst)
+bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst,
+                 std::vector<int>& changed)
 {
   const std::atomic<bool> stop{false};
   const std::string cache = CacheFile(url);
@@ -257,9 +258,14 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, b
     data.clear();
     if (!url.empty() && Download(url, data, stop) && !data.empty())
     {
-      kodi::vfs::CFile file;
-      if (file.OpenFileForWrite(cache, true))
-        file.Write(data.data(), data.size());
+      // the same file again (the guide changes once a day): the card is not written
+      std::vector<unsigned char> cached;
+      if (!Download(cache, cached, stop) || cached != data)
+      {
+        kodi::vfs::CFile file;
+        if (file.OpenFileForWrite(cache, true))
+          file.Write(data.data(), data.size());
+      }
     }
     else
     {
@@ -284,11 +290,22 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, b
     std::sort(entry.second.begin(), entry.second.end(),
               [](const Programme& left, const Programme& right) { return left.start < right.start; });
 
-  kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide", programmes.size(), channels.size());
+  const size_t withGuide = programmes.size();
   {
     std::lock_guard<std::mutex> lock(m_mutex);
+    for (const Channel& channel : channels)
+    {
+      const auto now = programmes.find(channel.uid);
+      const auto before = m_programmes.find(channel.uid);
+      const bool hasNow = now != programmes.end();
+      const bool hadBefore = before != m_programmes.end();
+      if (hasNow != hadBefore || (hasNow && now->second != before->second))
+        changed.push_back(channel.uid);
+    }
     m_programmes = std::move(programmes);
   }
+  kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide, %zu changed", withGuide, channels.size(),
+            changed.size());
   // the unpacked text and the old guide were freed: give the memory back to the system
   malloc_trim(0);
   return true;
