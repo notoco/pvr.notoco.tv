@@ -36,6 +36,11 @@ Client::Client(const kodi::addon::IInstanceInfo& instance) : CInstancePVRClient(
 
   if (!m_playlistPath.empty())
     LoadPlaylist(m_playlistPath, m_channels);
+  // A recent guide copy is read before Kodi asks for the guide: its first update has it all, with
+  // no update requests for every channel right after (Kodi 22 once deadlocked its guide update,
+  // its progress bar and the GUI in such a burst after the add-on was enabled).
+  std::vector<int> changed;
+  m_guideReady = m_guide.Load(m_guideUrl, m_channels, Guide::Source::CACHE_ONLY, changed);
 
   Recorder::Callbacks callbacks;
   callbacks.channelUrl = [this](int channelUid)
@@ -67,9 +72,10 @@ Client::~Client()
 
 void Client::Refresh()
 {
-  auto nextGuide = std::chrono::steady_clock::now();
-  auto nextPlaylist = nextGuide + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
-  bool cacheFirst = true; // a start: the guide copy from the last run, when it is recent
+  const auto started = std::chrono::steady_clock::now();
+  auto nextGuide = m_guideReady ? started + std::chrono::hours(GUIDE_REFRESH_HOURS) : started;
+  auto nextPlaylist = started + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
+  bool cacheFirst = false; // a changed channel list: the guide copy, when it is recent
   while (!m_stop)
   {
     const auto now = std::chrono::steady_clock::now();
@@ -91,7 +97,8 @@ void Client::Refresh()
       }
       // Kodi rewrites its guide database for every update: only the changed channels
       std::vector<int> changed;
-      if (m_guide.Load(m_guideUrl, channels, cacheFirst, changed))
+      if (m_guide.Load(m_guideUrl, channels, cacheFirst ? Guide::Source::CACHE_FIRST : Guide::Source::DOWNLOAD,
+                       changed))
       {
         for (const int uid : changed)
           TriggerEpgUpdate(static_cast<unsigned int>(uid));

@@ -43,10 +43,18 @@ int GenreType(const std::string& genre);
 class Guide
 {
 public:
-  // downloads the guide (or reads the cached copy) and matches it to the channels; cacheFirst: a
-  // copy younger than GUIDE_CACHE_HOURS is used without a download (a start, a changed list)
-  // changed: the channels whose programmes differ from the last load (only they need Kodi's update)
-  bool Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst, std::vector<int>& changed);
+  // the guide matched to the channels; changed: the channels whose programmes differ from the
+  // last load (only they need Kodi's update)
+  //   CACHE_ONLY: only a copy younger than GUIDE_CACHE_HOURS (no network: the add-on's start)
+  //   CACHE_FIRST: that copy, else a download (a changed channel list)
+  //   DOWNLOAD: a download, the last copy when it fails (every GUIDE_REFRESH_HOURS)
+  enum class Source
+  {
+    CACHE_ONLY,
+    CACHE_FIRST,
+    DOWNLOAD
+  };
+  bool Load(const std::string& url, const std::vector<Channel>& channels, Source source, std::vector<int>& changed);
   // programmes of a channel overlapping a time range
   std::vector<Programme> Get(int channelUid, time_t from, time_t to);
   // the programme of a channel starting at a time

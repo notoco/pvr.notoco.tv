@@ -105,6 +105,7 @@ private:
   std::string m_recordingFolder;
   int m_liveDelay = 10;
   bool m_channelGroups = false;
+  bool m_guideReady = false; // the guide copy was read at the start
   std::atomic<bool> m_streamOpen{false};
 
   std::mutex m_mutex;

@@ -242,8 +242,7 @@ bool Scan(const std::vector<unsigned char>& data, XmltvScanner& scanner)
 }
 } // namespace
 
-bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst,
-                 std::vector<int>& changed)
+bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, Source source, std::vector<int>& changed)
 {
   const std::atomic<bool> stop{false};
   const std::string cache = CacheFile(url);
@@ -253,7 +252,10 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, b
   kodi::vfs::FileStatus status;
   const bool fresh = kodi::vfs::StatFile(cache, status) &&
                      std::time(nullptr) - status.GetModificationTime() < GUIDE_CACHE_HOURS * 3600;
-  if (!(cacheFirst && fresh && Download(cache, data, stop) && !data.empty()))
+  const bool fromCache = source != Source::DOWNLOAD && fresh && Download(cache, data, stop) && !data.empty();
+  if (!fromCache && source == Source::CACHE_ONLY)
+    return false;
+  if (!fromCache)
   {
     data.clear();
     if (!url.empty() && Download(url, data, stop) && !data.empty())
