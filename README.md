@@ -10,7 +10,8 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
 
 - **Live TV with time shift**: live channels play from the archive a few seconds behind the
   broadcast, so pause has no limit and the part you watched can be rewound.
-- **Archive**: guide programmes from the past play as one seekable file.
+- **Archive**: guide programmes from the past play as one seekable file. Optionally a programme
+  watched in part asks whether to play on from where it stopped.
 - **Keys** in live TV and the archive (|<< and >>| on the remote, Prev/Next track on a keyboard):
   - live TV: |<< plays the running programme from its start, >>| goes back to the broadcast;
   - archive: the previous or next programme of the channel.
@@ -20,6 +21,8 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
 - **Backup server**: after three failed or slow requests the add-on switches to a second host, then
   goes back.
 - **Guide**: genre colours from the XMLTV categories.
+- **Channel list**: read again every 4 hours (when nothing plays), its groups optionally as Kodi's
+  channel groups.
 - **Stream information** (Kodi's player process info): server, time shift, bitrate and download speed.
 
 ## Installation
@@ -36,9 +39,11 @@ Kodi installs FFmpeg Tools from the CoreELEC repository together with the add-on
 | Setting | What it does |
 | --- | --- |
 | Channel list source | A file (local or network path) or a typed web address of the M3U list |
+| Channel groups from the list | The `group-title` groups as Kodi's channel groups (off by default) |
 | Programme guide (XMLTV) URL | Address or path, plain or .gz |
 | Backup server | `host:port` used when the server from the list fails, empty = none |
 | Live delay | 3–30 s behind the broadcast, below about 8 s the picture may stop for a moment |
+| Resume archive programmes | Asks "Resume from…" for a programme watched in part (off by default) |
 | Recording folder | Where recordings are saved (local or network) |
 
 ## How it works
@@ -50,7 +55,8 @@ Kodi installs FFmpeg Tools from the CoreELEC repository together with the add-on
 - **Recorder**: timers and recordings from the archive, .mp4 by FFmpeg Tools.
 - **Guide**, **Playlist**: XMLTV and M3U parsers.
 - **service.py**: writes a keymap for the |<< and >>| keys and handles them (Kodi reads keymaps
-  only from its own folders).
+  only from its own folders). It also keeps the watched positions of archive programmes
+  (`resume.json`); the add-on tells it which programme it opened (`opened.txt`).
 
 ## Build
 

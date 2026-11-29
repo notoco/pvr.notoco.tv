@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <kodi/gui/dialogs/Numeric.h>
 #include <kodi/gui/dialogs/Select.h>
 
@@ -18,7 +19,9 @@ constexpr unsigned int TIMER_MANUAL = 1;
 constexpr unsigned int TIMER_GUIDE = 2;
 constexpr time_t ARCHIVE_LEAD = 0;         // seconds an archive programme starts before its guide time
 constexpr int ARCHIVE_CHOICE_SECONDS = 30; // the chosen archive start waits this long for Kodi
+constexpr int PLAYLIST_REFRESH_HOURS = 4;
 constexpr int GUIDE_REFRESH_HOURS = 12;
+const char* const OPENED_PROGRAMME_FILE = "special://profile/addon_data/pvr.notoco.tv/opened.txt";
 } // namespace
 
 Client::Client(const kodi::addon::IInstanceInfo& instance) : CInstancePVRClient(instance)
@@ -28,6 +31,7 @@ Client::Client(const kodi::addon::IInstanceInfo& instance) : CInstancePVRClient(
   m_guideUrl = kodi::addon::GetSettingString("guideUrl");
   m_recordingFolder = kodi::addon::GetSettingString("recordingFolder");
   m_liveDelay = std::max(3, kodi::addon::GetSettingInt("liveDelay", 10));
+  m_channelGroups = kodi::addon::GetSettingBoolean("channelGroups", false);
   SetBackupServer(kodi::addon::GetSettingString("backupServer"));
 
   if (!m_playlistPath.empty())
@@ -45,15 +49,15 @@ Client::Client(const kodi::addon::IInstanceInfo& instance) : CInstancePVRClient(
   m_recorder = std::make_unique<Recorder>(callbacks);
   m_recorder->Start();
 
-  m_guideThread = std::thread([this] { RefreshGuide(); });
+  m_refreshThread = std::thread([this] { Refresh(); });
 }
 
 Client::~Client()
 {
   m_stop = true;
   m_stopCondition.notify_all();
-  if (m_guideThread.joinable())
-    m_guideThread.join();
+  if (m_refreshThread.joinable())
+    m_refreshThread.join();
   if (m_askThread.joinable())
     m_askThread.join();
   m_recorder->Stop();
@@ -61,23 +65,75 @@ Client::~Client()
   m_archiveReader.Close();
 }
 
-void Client::RefreshGuide()
+void Client::Refresh()
 {
+  auto nextGuide = std::chrono::steady_clock::now();
+  auto nextPlaylist = nextGuide + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
   while (!m_stop)
   {
-    std::vector<Channel> channels;
+    const auto now = std::chrono::steady_clock::now();
+    bool loadGuide = now >= nextGuide;
+    if (now >= nextPlaylist && !m_streamOpen)
     {
-      std::lock_guard<std::mutex> lock(m_mutex);
-      channels = m_channels;
+      nextPlaylist = now + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
+      if (ReloadPlaylist())
+        loadGuide = true; // new channels need their guide
     }
-    if (m_guide.Load(m_guideUrl, channels))
+    if (loadGuide)
     {
-      for (const Channel& channel : channels)
-        TriggerEpgUpdate(static_cast<unsigned int>(channel.uid));
+      nextGuide = now + std::chrono::hours(GUIDE_REFRESH_HOURS);
+      std::vector<Channel> channels;
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        channels = m_channels;
+      }
+      if (m_guide.Load(m_guideUrl, channels))
+      {
+        for (const Channel& channel : channels)
+          TriggerEpgUpdate(static_cast<unsigned int>(channel.uid));
+      }
     }
+    // a skipped list reload (a stream was playing) is tried again in ten minutes
+    const auto wake = std::min(nextGuide, std::max(nextPlaylist, now + std::chrono::minutes(10)));
     std::unique_lock<std::mutex> lock(m_mutex);
-    m_stopCondition.wait_for(lock, std::chrono::hours(GUIDE_REFRESH_HOURS), [this] { return m_stop.load(); });
+    m_stopCondition.wait_until(lock, wake, [this] { return m_stop.load(); });
   }
+}
+
+bool Client::ReloadPlaylist()
+{
+  std::vector<Channel> channels;
+  if (m_playlistPath.empty() || !LoadPlaylist(m_playlistPath, channels))
+    return false; // the old list stays
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (channels == m_channels)
+      return false;
+    m_channels = std::move(channels);
+  }
+  kodi::Log(ADDON_LOG_INFO, "Client - the channel list changed");
+  TriggerChannelUpdate();
+  if (m_channelGroups)
+    TriggerChannelGroupsUpdate();
+  return true;
+}
+
+void Client::WriteOpenedProgramme(int channelUid, time_t start)
+{
+  if (start == 0)
+  {
+    kodi::vfs::DeleteFile(OPENED_PROGRAMME_FILE);
+    return;
+  }
+  Programme programme;
+  const time_t duration = m_guide.Find(channelUid, start, programme) ? programme.end - programme.start : 0;
+  // one line: "<channel uid>:<programme start> <duration> <written at>" (all seconds)
+  char line[96];
+  std::snprintf(line, sizeof(line), "%d:%lld %lld %lld\n", channelUid, static_cast<long long>(start),
+                static_cast<long long>(duration), static_cast<long long>(std::time(nullptr)));
+  kodi::vfs::CFile file;
+  if (file.OpenFileForWrite(OPENED_PROGRAMME_FILE, true))
+    file.Write(line, std::strlen(line));
 }
 
 bool Client::FindChannel(int uid, Channel& channel)
@@ -97,6 +153,7 @@ bool Client::FindChannel(int uid, Channel& channel)
 PVR_ERROR Client::GetCapabilities(kodi::addon::PVRCapabilities& capabilities)
 {
   capabilities.SetSupportsTV(true);
+  capabilities.SetSupportsChannelGroups(m_channelGroups);
   capabilities.SetSupportsEPG(true);
   capabilities.SetSupportsRecordings(true);
   capabilities.SetSupportsRecordingsDelete(true);
@@ -120,6 +177,60 @@ PVR_ERROR Client::GetBackendVersion(std::string& version)
 /***************************************************************************
  * Channels
  **************************************************************************/
+
+std::vector<std::string> Client::GroupNames()
+{
+  std::vector<std::string> names;
+  std::lock_guard<std::mutex> lock(m_mutex);
+  for (const Channel& channel : m_channels)
+  {
+    for (const std::string& group : channel.groups)
+    {
+      if (std::find(names.begin(), names.end(), group) == names.end())
+        names.push_back(group);
+    }
+  }
+  return names;
+}
+
+PVR_ERROR Client::GetChannelGroupsAmount(int& amount)
+{
+  amount = m_channelGroups ? static_cast<int>(GroupNames().size()) : 0;
+  return PVR_ERROR_NO_ERROR;
+}
+
+PVR_ERROR Client::GetChannelGroups(bool radio, kodi::addon::PVRChannelGroupsResultSet& results)
+{
+  if (radio || !m_channelGroups)
+    return PVR_ERROR_NO_ERROR;
+  unsigned int position = 0;
+  for (const std::string& name : GroupNames())
+  {
+    kodi::addon::PVRChannelGroup group;
+    group.SetGroupName(name);
+    group.SetIsRadio(false);
+    group.SetPosition(++position);
+    results.Add(group);
+  }
+  return PVR_ERROR_NO_ERROR;
+}
+
+PVR_ERROR Client::GetChannelGroupMembers(const kodi::addon::PVRChannelGroup& group,
+                                         kodi::addon::PVRChannelGroupMembersResultSet& results)
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  for (const Channel& channel : m_channels)
+  {
+    if (std::find(channel.groups.begin(), channel.groups.end(), group.GetGroupName()) == channel.groups.end())
+      continue;
+    kodi::addon::PVRChannelGroupMember member;
+    member.SetGroupName(group.GetGroupName());
+    member.SetChannelUniqueId(static_cast<unsigned int>(channel.uid));
+    member.SetChannelNumber(static_cast<unsigned int>(channel.number));
+    results.Add(member);
+  }
+  return PVR_ERROR_NO_ERROR;
+}
 
 PVR_ERROR Client::GetChannelsAmount(int& amount)
 {
@@ -249,7 +360,9 @@ bool Client::OpenLiveStream(const kodi::addon::PVRChannel& kodiChannel)
   }
 
   // one connection: downloads of recordings stop, the other reader is closed first
+  m_streamOpen = true;
   m_recorder->SetPlaybackActive(true);
+  WriteOpenedProgramme(channel.uid, archiveFrom);
   m_live = archiveFrom == 0;
   m_archive = true;
   if (!m_live)
@@ -278,6 +391,7 @@ void Client::CloseLiveStream()
   m_liveReader.Close();
   m_archiveReader.Close();
   m_recorder->SetPlaybackActive(false);
+  m_streamOpen = false;
 }
 
 int Client::ReadLiveStream(unsigned char* buffer, unsigned int size)

@@ -36,6 +36,11 @@ public:
   PVR_ERROR GetBackendName(std::string& name) override;
   PVR_ERROR GetBackendVersion(std::string& version) override;
 
+  PVR_ERROR GetChannelGroupsAmount(int& amount) override;
+  PVR_ERROR GetChannelGroups(bool radio, kodi::addon::PVRChannelGroupsResultSet& results) override;
+  PVR_ERROR GetChannelGroupMembers(const kodi::addon::PVRChannelGroup& group,
+                                   kodi::addon::PVRChannelGroupMembersResultSet& results) override;
+
   PVR_ERROR GetChannelsAmount(int& amount) override;
   PVR_ERROR GetChannels(bool radio, kodi::addon::PVRChannelsResultSet& results) override;
 #ifdef NOTOCO_PVR_API_8 // Kodi 21: no PVR_SOURCE
@@ -84,8 +89,14 @@ private:
   bool InArchive(const kodi::addon::PVREPGTag& tag);
   // Kodi's timer with the channel and the guide data of its programme
   RecorderTimer ToRecorderTimer(const kodi::addon::PVRTimer& timer);
-  // the guide thread: loads the guide every GUIDE_REFRESH_HOURS
-  void RefreshGuide();
+  // the refresh thread: the channel list every PLAYLIST_REFRESH_HOURS, the guide every GUIDE_REFRESH_HOURS
+  void Refresh();
+  // the channel list again (not while a stream plays: the list may be the provider's); true when it changed
+  bool ReloadPlaylist();
+  // the groups of the channel list in their first order
+  std::vector<std::string> GroupNames();
+  // for service.py (resuming a programme): the archive programme just opened, removed for live TV
+  void WriteOpenedProgramme(int channelUid, time_t start);
   // asks when the recording of a new timer is downloaded
   void AskDownloadTime(unsigned int timerId, time_t programmeEnd);
 
@@ -93,6 +104,8 @@ private:
   std::string m_guideUrl;
   std::string m_recordingFolder;
   int m_liveDelay = 10;
+  bool m_channelGroups = false;
+  std::atomic<bool> m_streamOpen{false};
 
   std::mutex m_mutex;
   std::vector<Channel> m_channels;
@@ -110,7 +123,7 @@ private:
   ArchiveReader m_archiveReader;
   std::unique_ptr<Recorder> m_recorder;
 
-  std::thread m_guideThread;
+  std::thread m_refreshThread;
   std::thread m_askThread;
   std::atomic<bool> m_stop{false};
   std::condition_variable m_stopCondition;

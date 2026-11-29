@@ -2,6 +2,7 @@
 
 #include "Utils.h"
 
+#include <algorithm>
 #include <atomic>
 #include <sstream>
 
@@ -41,6 +42,24 @@ std::string ChannelName(const std::string& line)
   name.erase(0, name.find_first_not_of(" \t"));
   name.erase(name.find_last_not_of(" \t") + 1);
   return name;
+}
+
+// group-title="Movies;HD": each group once, without the spaces around it
+void AddGroups(const std::string& text, std::vector<std::string>& groups)
+{
+  size_t start = 0;
+  while (start <= text.size())
+  {
+    size_t end = text.find(';', start);
+    if (end == std::string::npos)
+      end = text.size();
+    std::string group = text.substr(start, end - start);
+    group.erase(0, group.find_first_not_of(" \t"));
+    group.erase(group.find_last_not_of(" \t") + 1);
+    if (!group.empty() && std::find(groups.begin(), groups.end(), group) == groups.end())
+      groups.push_back(group);
+    start = end + 1;
+  }
 }
 
 int StableId(const std::string& text)
@@ -89,7 +108,12 @@ bool LoadPlaylist(const std::string& path, std::vector<Channel>& channels)
       pending.logo = Attribute(line, "tvg-logo");
       const std::string days = Attribute(line, "timeshift");
       pending.archiveDays = days.empty() ? 0 : std::atoi(days.c_str());
+      AddGroups(Attribute(line, "group-title"), pending.groups);
       infoRead = true;
+    }
+    else if (line.rfind("#EXTGRP:", 0) == 0 && infoRead)
+    {
+      AddGroups(line.substr(8), pending.groups);
     }
     else if (line[0] != '#' && infoRead)
     {
