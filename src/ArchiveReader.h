@@ -114,6 +114,9 @@ private:
   std::vector<Slot> m_slots;
   int64_t m_length = 0;
   std::map<size_t, Cached> m_cache;
+  // buffers of forgotten segments, reused by the next ones: no allocation of megabytes every few
+  // seconds (glibc keeps such memory in its arenas) and no page faults for a new buffer
+  std::vector<std::vector<unsigned char>> m_spare;
   int64_t m_position = 0;
   int64_t m_sequential = 0; // bytes read since the last seek
   size_t m_wanted = 0;

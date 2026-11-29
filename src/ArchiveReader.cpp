@@ -18,6 +18,7 @@ constexpr time_t PLAYLIST_SPAN = 4 * 3600; // seconds of archive per playlist re
 constexpr time_t LIVE_LOOKBACK = 60;       // seconds of archive a live start chooses from
 constexpr size_t PREFETCH = 3;             // segments downloaded ahead of the read position
 constexpr size_t KEEP_BEHIND = 3;          // segments kept behind it (small backward seeks)
+constexpr size_t SPARE_BUFFERS = 3;        // buffers of forgotten segments kept for reuse
 constexpr size_t EXTEND_BEFORE_END = 60;   // segments left when a running programme is extended
 constexpr int EXTEND_SECONDS = 10;         // between archive extensions
 constexpr int EXTEND_SECONDS_LIVE = 2;     // the same for live TV
@@ -180,6 +181,8 @@ void ArchiveReader::Close()
   m_firstFile.reset();
   std::lock_guard<std::mutex> lock(m_mutex);
   m_cache.clear();
+  m_spare.clear();
+  m_spare.shrink_to_fit();
   m_slots.clear();
   m_length = 0;
   m_position = 0;
@@ -249,7 +252,11 @@ void ArchiveReader::Run()
       for (auto entry = m_cache.begin(); entry != m_cache.end();)
       {
         if (entry->first + KEEP_BEHIND < m_wanted || entry->first > m_wanted + PREFETCH + 2)
+        {
+          if (m_spare.size() < SPARE_BUFFERS && entry->second.data.capacity() > 0)
+            m_spare.push_back(std::move(entry->second.data));
           entry = m_cache.erase(entry);
+        }
         else
           ++entry;
       }
@@ -323,6 +330,11 @@ void ArchiveReader::DownloadSlot(size_t index, kodi::vfs::CFile& file)
       kodi::Log(ADDON_LOG_WARNING, "ArchiveReader - segment %zu cut from %lld to %lld bytes", index,
                 static_cast<long long>(length), static_cast<long long>(slotSize));
     cached.expected = length > 0 ? std::min<int64_t>(length / TS_PACKET * TS_PACKET, slotSize) : 0;
+    if (cached.data.capacity() == 0 && !m_spare.empty())
+    {
+      cached.data = std::move(m_spare.back());
+      m_spare.pop_back();
+    }
     cached.data.clear();
     // the whole segment at once: no reallocation (a copy of megabytes under the lock Read() waits for)
     cached.data.reserve(static_cast<size_t>(cached.expected > 0 ? cached.expected : slotSize));
