@@ -135,11 +135,9 @@ class ResumePlayer(xbmc.Player):
         if position < RESUME_FROM_SECONDS:
             return
         self.pause()
-        # the small context menu: two lines, not a list window
-        choice = xbmcgui.Dialog().contextmenu([
-            addon.getLocalizedString(30045) % clock_text(position),
-            addon.getLocalizedString(30046)])
-        if choice == 0:
+        # "Resume from h:mm:ss?" OK / Cancel (Kodi's strings 186, 222)
+        if xbmcgui.Dialog().yesno(addon.getAddonInfo('name'), addon.getLocalizedString(30045) % clock_text(position),
+                                  nolabel=xbmc.getLocalizedString(222), yeslabel=xbmc.getLocalizedString(186)):
             self.seekTime(position)
         self.pause()
 

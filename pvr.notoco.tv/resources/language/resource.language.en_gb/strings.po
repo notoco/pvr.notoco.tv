@@ -173,9 +173,5 @@ msgid "A programme from the archive watched in part asks whether to play on from
 msgstr ""
 
 msgctxt "#30045"
-msgid "Resume from %s"
-msgstr ""
-
-msgctxt "#30046"
-msgid "From the beginning"
+msgid "Resume from %s?"
 msgstr ""
