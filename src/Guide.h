@@ -10,6 +10,7 @@
 
 #include "Playlist.h"
 
+#include <atomic>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -60,7 +61,16 @@ public:
   // the programme of a channel starting at a time
   bool Find(int channelUid, time_t start, Programme& programme);
 
+  // the days of the guide Kodi shows (EPG_TIMEFRAME_UNLIMITED -1: all); used by the next Load()
+  void SetWindow(int pastDays, int futureDays)
+  {
+    m_pastDays = pastDays;
+    m_futureDays = futureDays;
+  }
+
 private:
+  std::atomic<int> m_pastDays{-1};
+  std::atomic<int> m_futureDays{-1};
   std::mutex m_mutex;
   std::map<int, std::vector<Programme>> m_programmes;
 };

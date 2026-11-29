@@ -51,6 +51,8 @@ public:
                                        std::vector<kodi::addon::PVRStreamProperty>& properties) override;
 #endif
 
+  PVR_ERROR SetEPGMaxPastDays(int pastDays) override;
+  PVR_ERROR SetEPGMaxFutureDays(int futureDays) override;
   PVR_ERROR GetEPGForChannel(int channelUid, time_t start, time_t end,
                              kodi::addon::PVREPGTagsResultSet& results) override;
   PVR_ERROR IsEPGTagPlayable(const kodi::addon::PVREPGTag& tag, bool& isPlayable) override;
@@ -98,6 +100,8 @@ private:
   RecorderTimer ToRecorderTimer(const kodi::addon::PVRTimer& timer);
   // the refresh thread: the channel list every PLAYLIST_REFRESH_HOURS, the guide every GUIDE_REFRESH_HOURS
   void Refresh();
+  // Kodi's guide days changed: the refresh thread reads the guide copy again with them
+  void ReloadGuideWindow();
   // the channel list again (not while a stream plays: the list may be the provider's); true when it changed
   bool ReloadPlaylist();
   // the groups of the channel list in their first order
@@ -116,6 +120,7 @@ private:
   std::atomic<bool> m_streamOpen{false};
   // a stream closed at m_closedAt: Kodi's freed memory is given back to the system TRIM_AFTER_SECONDS later
   bool m_trimPending = false;
+  bool m_windowChanged = false; // Kodi's guide days changed (m_mutex)
   std::chrono::steady_clock::time_point m_closedAt;
 
   std::mutex m_mutex;

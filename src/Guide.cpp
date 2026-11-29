@@ -75,7 +75,8 @@ std::string Normalized(const std::string& name)
 class XmltvScanner
 {
 public:
-  explicit XmltvScanner(const std::vector<Channel>& channels)
+  // from, to: the programmes Kodi shows (0: no limit)
+  XmltvScanner(const std::vector<Channel>& channels, time_t from, time_t to) : m_from(from), m_to(to)
   {
     for (const Channel& channel : channels)
     {
@@ -172,19 +173,40 @@ private:
     m_guideChannels[id] = found->second;
   }
 
+  // an attribute's value from the start tag, as written (empty when missing)
+  std::string RawAttribute(const char* name, size_t begin, size_t tagEnd) const
+  {
+    const size_t nameLength = std::strlen(name);
+    size_t attribute = begin;
+    while ((attribute = m_text.find(name, attribute)) != std::string::npos && attribute + nameLength + 1 < tagEnd)
+    {
+      // the whole name: " start=" and not "xstart="
+      if (m_text[attribute - 1] == ' ' && m_text[attribute + nameLength] == '=')
+      {
+        const char quote = m_text[attribute + nameLength + 1];
+        const size_t valueEnd = m_text.find(quote, attribute + nameLength + 2);
+        if (valueEnd == std::string::npos || valueEnd > tagEnd)
+          return {};
+        return m_text.substr(attribute + nameLength + 2, valueEnd - attribute - nameLength - 2);
+      }
+      attribute += nameLength;
+    }
+    return {};
+  }
+
   void AddProgramme(size_t begin, size_t tagEnd, size_t end)
   {
     // channel="..." read from the start tag: most programmes are not on the list
-    const size_t attribute = m_text.find("channel=", begin);
-    if (attribute == std::string::npos || attribute > tagEnd || attribute + 9 > tagEnd)
+    const std::string raw = RawAttribute("channel", begin, tagEnd);
+    if (raw.empty())
       return;
-    const char quote = m_text[attribute + 8];
-    const size_t valueEnd = m_text.find(quote, attribute + 9);
-    if (valueEnd == std::string::npos || valueEnd > tagEnd)
-      return;
-    const std::string raw = m_text.substr(attribute + 9, valueEnd - attribute - 9);
     // an id with an XML entity (&amp;) is compared after parsing
     if (raw.find('&') == std::string::npos && !m_guideChannels.count(raw))
+      return;
+    // outside the days Kodi shows: not parsed, not kept
+    if (m_from && ParseTime(RawAttribute("stop", begin, tagEnd).c_str()) <= m_from)
+      return;
+    if (m_to && ParseTime(RawAttribute("start", begin, tagEnd).c_str()) >= m_to)
       return;
     if (!Parse(begin, end))
       return;
@@ -209,6 +231,8 @@ private:
   std::map<std::string, int> m_byName;
   std::map<std::string, int> m_guideChannels; // XMLTV channel id -> channel uid
   std::map<int, std::vector<Programme>> m_programmes;
+  time_t m_from;
+  time_t m_to;
   pugi::xml_document m_document;
   std::string m_text;
   size_t m_offset = 0;
@@ -279,7 +303,12 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
 
   std::map<int, std::vector<Programme>> programmes;
   {
-    XmltvScanner scanner(channels);
+    // Kodi's guide days; the future end moves on until the next load (GUIDE_REFRESH_HOURS): a day more
+    const time_t now = std::time(nullptr);
+    const int pastDays = m_pastDays;
+    const int futureDays = m_futureDays;
+    XmltvScanner scanner(channels, pastDays >= 0 ? now - pastDays * 86400 : 0,
+                         futureDays >= 0 ? now + (futureDays + 1) * 86400 : 0);
     if (!Scan(data, scanner) && scanner.Programmes().empty())
     {
       kodi::Log(ADDON_LOG_ERROR, "Guide - no guide");
@@ -293,6 +322,9 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
               [](const Programme& left, const Programme& right) { return left.start < right.start; });
 
   const size_t withGuide = programmes.size();
+  size_t programmeCount = 0;
+  for (const auto& channel : programmes)
+    programmeCount += channel.second.size();
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (const Channel& channel : channels)
@@ -306,8 +338,8 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     }
     m_programmes = std::move(programmes);
   }
-  kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide, %zu changed", withGuide, channels.size(),
-            changed.size());
+  kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide, %zu programmes (days %d/%d), %zu changed",
+            withGuide, channels.size(), programmeCount, m_pastDays.load(), m_futureDays.load(), changed.size());
   // the unpacked text and the old guide were freed: give the memory back to the system
   malloc_trim(0);
   return true;

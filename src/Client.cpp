@@ -42,6 +42,7 @@ Client::Client(const kodi::addon::IInstanceInfo& instance) : CInstancePVRClient(
   // no update requests for every channel right after (Kodi 22 once deadlocked its guide update,
   // its progress bar and the GUI in such a burst after the add-on was enabled).
   std::vector<int> changed;
+  m_guide.SetWindow(EpgMaxPastDays(), EpgMaxFutureDays());
   m_guideReady = m_guide.Load(m_guideUrl, m_channels, Guide::Source::CACHE_ONLY, changed);
 
   Recorder::Callbacks callbacks;
@@ -82,6 +83,12 @@ void Client::Refresh()
   {
     const auto now = std::chrono::steady_clock::now();
     bool loadGuide = now >= nextGuide;
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      if (m_windowChanged)
+        loadGuide = cacheFirst = true; // Kodi's guide days changed: the copy read again
+      m_windowChanged = false;
+    }
     if (now >= nextPlaylist && !m_streamOpen)
     {
       nextPlaylist = now + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
@@ -126,8 +133,8 @@ void Client::Refresh()
       wake = std::min(wake, trimAt);
     }
     const bool trimWaiting = m_trimPending;
-    m_stopCondition.wait_until(lock, wake,
-                               [this, trimWaiting] { return m_stop.load() || (m_trimPending && !trimWaiting); });
+    m_stopCondition.wait_until(lock, wake, [this, trimWaiting]
+                               { return m_stop.load() || m_windowChanged || (m_trimPending && !trimWaiting); });
   }
 }
 
@@ -309,6 +316,29 @@ PVR_ERROR Client::GetChannelStreamProperties(const kodi::addon::PVRChannel& chan
 /***************************************************************************
  * Guide and archive
  **************************************************************************/
+
+PVR_ERROR Client::SetEPGMaxPastDays(int pastDays)
+{
+  m_guide.SetWindow(pastDays, EpgMaxFutureDays());
+  ReloadGuideWindow();
+  return PVR_ERROR_NO_ERROR;
+}
+
+PVR_ERROR Client::SetEPGMaxFutureDays(int futureDays)
+{
+  m_guide.SetWindow(EpgMaxPastDays(), futureDays);
+  ReloadGuideWindow();
+  return PVR_ERROR_NO_ERROR;
+}
+
+void Client::ReloadGuideWindow()
+{
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_windowChanged = true;
+  }
+  m_stopCondition.notify_all();
+}
 
 PVR_ERROR Client::GetEPGForChannel(int channelUid, time_t start, time_t end, kodi::addon::PVREPGTagsResultSet& results)
 {
