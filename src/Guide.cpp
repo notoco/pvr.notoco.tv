@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
+#include <malloc.h>
 
 #include <kodi/Filesystem.h>
 #include <kodi/General.h>
@@ -18,26 +20,24 @@ namespace notoco
 
 namespace
 {
-const char* const CACHE_FILE = "special://profile/addon_data/pvr.notoco.tv/guide.xml";
+const char* const CACHE_FOLDER = "special://profile/addon_data/pvr.notoco.tv/";
+const char* const OLD_CACHE_FILE = "special://profile/addon_data/pvr.notoco.tv/guide.xml"; // 1.1.4 and older
+constexpr int GUIDE_CACHE_HOURS = 12;
+constexpr size_t FEED_BYTES = 1024 * 1024; // unpacked bytes scanned at a time
+constexpr size_t COMPACT_BYTES = 4 * 1024 * 1024;
 
-bool Gunzip(const std::vector<unsigned char>& input, std::string& output)
+// the cached download of a guide address (another address does not reuse it)
+std::string CacheFile(const std::string& url)
 {
-  z_stream stream{};
-  if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK)
-    return false;
-  stream.next_in = const_cast<unsigned char*>(input.data());
-  stream.avail_in = static_cast<uInt>(input.size());
-  char chunk[256 * 1024];
-  int result = Z_OK;
-  while (result == Z_OK)
+  uint32_t hash = 2166136261u;
+  for (const char character : url)
   {
-    stream.next_out = reinterpret_cast<Bytef*>(chunk);
-    stream.avail_out = sizeof(chunk);
-    result = inflate(&stream, Z_NO_FLUSH);
-    output.append(chunk, sizeof(chunk) - stream.avail_out);
+    hash ^= static_cast<unsigned char>(character);
+    hash *= 16777619u;
   }
-  inflateEnd(&stream);
-  return result == Z_STREAM_END;
+  char name[32];
+  std::snprintf(name, sizeof(name), "guide-%08x.cache", hash);
+  return std::string(CACHE_FOLDER) + name;
 }
 
 // XMLTV time: 20261127180000 +0100
@@ -69,81 +69,129 @@ std::string Normalized(const std::string& name)
   }
   return result;
 }
-} // namespace
 
-bool Guide::Load(const std::string& url, const std::vector<Channel>& channels)
+// The XMLTV elements under <tv> (<channel> first, then <programme>) taken one by one from the
+// unpacked text; a programme of a channel not on the list is skipped before it is parsed.
+class XmltvScanner
 {
-  const std::atomic<bool> stop{false};
-  const std::string cache = kodi::vfs::TranslateSpecialProtocol(CACHE_FILE);
-  std::vector<unsigned char> data;
-  std::string xml;
-  if (!url.empty() && Download(url, data, stop) && !data.empty())
+public:
+  explicit XmltvScanner(const std::vector<Channel>& channels)
   {
-    if (data.size() > 2 && data[0] == 0x1F && data[1] == 0x8B)
+    for (const Channel& channel : channels)
     {
-      if (!Gunzip(data, xml))
-        xml.clear();
-    }
-    else
-      xml.assign(data.begin(), data.end());
-    if (!xml.empty())
-    {
-      kodi::vfs::CFile file;
-      if (file.OpenFileForWrite(cache, true))
-        file.Write(xml.data(), xml.size());
+      if (!channel.tvgId.empty())
+        m_byId[channel.tvgId] = channel.uid;
+      m_byName[Normalized(channel.tvgName.empty() ? channel.name : channel.tvgName)] = channel.uid;
+      m_byName.emplace(Normalized(channel.name), channel.uid);
     }
   }
-  if (xml.empty())
+
+  // more unpacked text: the complete elements in it are handled
+  void Feed(const char* text, size_t length)
   {
-    kodi::Log(ADDON_LOG_WARNING, "Guide - %s not read, using the last copy", RedactUrl(url).c_str());
-    data.clear();
-    if (Download(cache, data, stop))
-      xml.assign(data.begin(), data.end());
+    m_text.append(text, length);
+    Scan();
+    if (m_offset > COMPACT_BYTES)
+    {
+      m_text.erase(0, m_offset);
+      m_offset = 0;
+    }
   }
 
-  pugi::xml_document document;
-  if (xml.empty() || !document.load_buffer(xml.data(), xml.size()))
+  std::map<int, std::vector<Programme>>& Programmes() { return m_programmes; }
+
+private:
+  void Scan()
   {
-    kodi::Log(ADDON_LOG_ERROR, "Guide - no guide");
-    return false;
+    while (true)
+    {
+      const size_t open = m_text.find('<', m_offset);
+      if (open == std::string::npos)
+      {
+        m_offset = m_text.size();
+        return;
+      }
+      const bool programme = IsTag(open, "programme");
+      if (!programme && !IsTag(open, "channel"))
+      {
+        m_offset = open + 1; // <?xml ...>, <tv>, </tv>, a comment
+        continue;
+      }
+      const size_t tagEnd = m_text.find('>', open);
+      if (tagEnd == std::string::npos)
+        return; // the rest comes with the next piece
+      size_t end = tagEnd + 1;
+      if (m_text[tagEnd - 1] != '/')
+      {
+        const std::string closing = programme ? "</programme>" : "</channel>";
+        const size_t close = m_text.find(closing, tagEnd);
+        if (close == std::string::npos)
+          return;
+        end = close + closing.size();
+      }
+      if (programme)
+        AddProgramme(open, tagEnd, end);
+      else
+        AddChannel(open, end);
+      m_offset = end;
+    }
   }
 
-  // XMLTV channel id -> channel uid: tvg-id first, else the display name
-  std::map<std::string, int> byId;
-  std::map<std::string, int> byName;
-  for (const Channel& channel : channels)
+  bool IsTag(size_t open, const char* name) const
   {
-    if (!channel.tvgId.empty())
-      byId[channel.tvgId] = channel.uid;
-    byName[Normalized(channel.tvgName.empty() ? channel.name : channel.tvgName)] = channel.uid;
-    byName.emplace(Normalized(channel.name), channel.uid);
+    const size_t length = std::strlen(name);
+    if (m_text.compare(open + 1, length, name) != 0 || open + 1 + length >= m_text.size())
+      return false;
+    const char next = m_text[open + 1 + length];
+    return next == ' ' || next == '>' || next == '/' || next == '\t' || next == '\n' || next == '\r';
   }
-  std::map<std::string, int> guideChannels;
-  const pugi::xml_node tv = document.child("tv");
-  for (const pugi::xml_node node : tv.children("channel"))
+
+  bool Parse(size_t begin, size_t end)
   {
+    return static_cast<bool>(m_document.load_buffer(m_text.data() + begin, end - begin));
+  }
+
+  void AddChannel(size_t begin, size_t end)
+  {
+    if (!Parse(begin, end))
+      return;
+    const pugi::xml_node node = m_document.child("channel");
     const std::string id = node.attribute("id").as_string();
-    auto found = byId.find(id);
-    if (found == byId.end())
+    auto found = m_byId.find(id);
+    if (found == m_byId.end())
     {
       for (const pugi::xml_node name : node.children("display-name"))
       {
-        found = byName.find(Normalized(name.text().as_string()));
-        if (found != byName.end())
+        found = m_byName.find(Normalized(name.text().as_string()));
+        if (found != m_byName.end())
           break;
       }
-      if (found == byName.end())
-        continue;
+      if (found == m_byName.end())
+        return;
     }
-    guideChannels[id] = found->second;
+    m_guideChannels[id] = found->second;
   }
 
-  std::map<int, std::vector<Programme>> programmes;
-  for (const pugi::xml_node node : tv.children("programme"))
+  void AddProgramme(size_t begin, size_t tagEnd, size_t end)
   {
-    const auto channel = guideChannels.find(node.attribute("channel").as_string());
-    if (channel == guideChannels.end())
-      continue;
+    // channel="..." read from the start tag: most programmes are not on the list
+    const size_t attribute = m_text.find("channel=", begin);
+    if (attribute == std::string::npos || attribute > tagEnd || attribute + 9 > tagEnd)
+      return;
+    const char quote = m_text[attribute + 8];
+    const size_t valueEnd = m_text.find(quote, attribute + 9);
+    if (valueEnd == std::string::npos || valueEnd > tagEnd)
+      return;
+    const std::string raw = m_text.substr(attribute + 9, valueEnd - attribute - 9);
+    // an id with an XML entity (&amp;) is compared after parsing
+    if (raw.find('&') == std::string::npos && !m_guideChannels.count(raw))
+      return;
+    if (!Parse(begin, end))
+      return;
+    const pugi::xml_node node = m_document.child("programme");
+    const auto channel = m_guideChannels.find(node.attribute("channel").as_string());
+    if (channel == m_guideChannels.end())
+      return;
     Programme programme;
     programme.start = ParseTime(node.attribute("start").as_string());
     programme.end = ParseTime(node.attribute("stop").as_string());
@@ -154,15 +202,95 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels)
     programme.genreType = GenreType(programme.genre);
     programme.icon = node.child("icon").attribute("src").as_string();
     if (programme.start > 0 && programme.end > programme.start)
-      programmes[channel->second].push_back(programme);
+      m_programmes[channel->second].push_back(std::move(programme));
   }
+
+  std::map<std::string, int> m_byId;
+  std::map<std::string, int> m_byName;
+  std::map<std::string, int> m_guideChannels; // XMLTV channel id -> channel uid
+  std::map<int, std::vector<Programme>> m_programmes;
+  pugi::xml_document m_document;
+  std::string m_text;
+  size_t m_offset = 0;
+};
+
+// the guide file (gzip or plain XML) through the scanner; false when it is broken
+bool Scan(const std::vector<unsigned char>& data, XmltvScanner& scanner)
+{
+  if (data.size() < 2 || data[0] != 0x1F || data[1] != 0x8B)
+  {
+    for (size_t offset = 0; offset < data.size(); offset += FEED_BYTES)
+      scanner.Feed(reinterpret_cast<const char*>(data.data()) + offset, std::min(FEED_BYTES, data.size() - offset));
+    return !data.empty();
+  }
+  z_stream stream{};
+  if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK)
+    return false;
+  stream.next_in = const_cast<unsigned char*>(data.data());
+  stream.avail_in = static_cast<uInt>(data.size());
+  std::vector<char> chunk(FEED_BYTES);
+  int result = Z_OK;
+  while (result == Z_OK)
+  {
+    stream.next_out = reinterpret_cast<Bytef*>(chunk.data());
+    stream.avail_out = static_cast<uInt>(chunk.size());
+    result = inflate(&stream, Z_NO_FLUSH);
+    scanner.Feed(chunk.data(), chunk.size() - stream.avail_out);
+  }
+  inflateEnd(&stream);
+  return result == Z_STREAM_END;
+}
+} // namespace
+
+bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst)
+{
+  const std::atomic<bool> stop{false};
+  const std::string cache = CacheFile(url);
+  kodi::vfs::DeleteFile(OLD_CACHE_FILE);
+
+  std::vector<unsigned char> data;
+  kodi::vfs::FileStatus status;
+  const bool fresh = kodi::vfs::StatFile(cache, status) &&
+                     std::time(nullptr) - status.GetModificationTime() < GUIDE_CACHE_HOURS * 3600;
+  if (!(cacheFirst && fresh && Download(cache, data, stop) && !data.empty()))
+  {
+    data.clear();
+    if (!url.empty() && Download(url, data, stop) && !data.empty())
+    {
+      kodi::vfs::CFile file;
+      if (file.OpenFileForWrite(cache, true))
+        file.Write(data.data(), data.size());
+    }
+    else
+    {
+      kodi::Log(ADDON_LOG_WARNING, "Guide - %s not read, using the last copy", RedactUrl(url).c_str());
+      data.clear();
+      Download(cache, data, stop);
+    }
+  }
+
+  std::map<int, std::vector<Programme>> programmes;
+  {
+    XmltvScanner scanner(channels);
+    if (!Scan(data, scanner) && scanner.Programmes().empty())
+    {
+      kodi::Log(ADDON_LOG_ERROR, "Guide - no guide");
+      return false;
+    }
+    programmes = std::move(scanner.Programmes());
+  }
+  std::vector<unsigned char>().swap(data);
   for (auto& entry : programmes)
     std::sort(entry.second.begin(), entry.second.end(),
               [](const Programme& left, const Programme& right) { return left.start < right.start; });
 
   kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide", programmes.size(), channels.size());
-  std::lock_guard<std::mutex> lock(m_mutex);
-  m_programmes = std::move(programmes);
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_programmes = std::move(programmes);
+  }
+  // the unpacked text and the old guide were freed: give the memory back to the system
+  malloc_trim(0);
   return true;
 }
 

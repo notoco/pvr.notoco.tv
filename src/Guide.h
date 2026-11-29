@@ -1,6 +1,9 @@
 /*
  *  XMLTV programme guide (plain or gzip), matched to the channels by tvg-id, else by name.
- *  The last download is kept in addon_data, so the guide is there without network.
+ *  A guide is large (epg.ovh/plar: 139 MB of XML for 790 channels) and a list uses a tenth of it:
+ *  the file is unpacked and scanned piece by piece, and only the programmes of the list's channels
+ *  are parsed. The download is kept in addon_data as it came (gzip), so the guide is there at once
+ *  after a start and without network.
  */
 
 #pragma once
@@ -34,8 +37,9 @@ int GenreType(const std::string& genre);
 class Guide
 {
 public:
-  // downloads (or reads the cached copy of) the guide and matches it to the channels
-  bool Load(const std::string& url, const std::vector<Channel>& channels);
+  // downloads the guide (or reads the cached copy) and matches it to the channels; cacheFirst: a
+  // copy younger than GUIDE_CACHE_HOURS is used without a download (a start, a changed list)
+  bool Load(const std::string& url, const std::vector<Channel>& channels, bool cacheFirst);
   // programmes of a channel overlapping a time range
   std::vector<Programme> Get(int channelUid, time_t from, time_t to);
   // the programme of a channel starting at a time

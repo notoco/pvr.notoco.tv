@@ -20,7 +20,9 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
   episode, genre and poster. The add-on checks the free space first.
 - **Backup server**: after three failed or slow requests the add-on switches to a second host, then
   goes back.
-- **Guide**: genre colours from the XMLTV categories.
+- **Guide**: genre colours from the XMLTV categories. The XMLTV file is unpacked and scanned piece
+  by piece and only the list's channels are parsed (epg.ovh/plar.gz, 10 days: under 50 MB of memory
+  instead of 600). A copy younger than 12 hours is used at a start without a download.
 - **Channel list**: read again every 4 hours (when nothing plays), its groups optionally as Kodi's
   channel groups.
 - **Stream information** (Kodi's player process info): server, time shift, bitrate and download speed.
@@ -40,7 +42,7 @@ Kodi installs FFmpeg Tools from the CoreELEC repository together with the add-on
 | --- | --- |
 | Channel list source | A file (local or network path) or a typed web address of the M3U list |
 | Channel groups from the list | The `group-title` groups as Kodi's channel groups (off by default) |
-| Programme guide (XMLTV) URL | Address or path, plain or .gz |
+| Programme guide (XMLTV) URL | Address or path, plain or .gz; `https://epg.ovh/plar.gz` has 8 days back for the archive |
 | Backup server | `host:port` used when the server from the list fails, empty = none |
 | Live delay | 3–30 s behind the broadcast, below about 8 s the picture may stop for a moment |
 | Resume archive programmes | Asks "Resume from…" for a programme watched in part (off by default) |

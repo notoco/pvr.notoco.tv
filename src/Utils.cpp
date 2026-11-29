@@ -19,11 +19,11 @@ std::string backupServer;
 bool useBackup = false;
 int serverFailures = 0;
 
-// scheme://host:port of a URL: the start, the length
+// scheme://host:port of an http(s) URL (not special://, a file): the start, the length
 bool HostPart(const std::string& url, size_t& start, size_t& length)
 {
   const size_t scheme = url.find("://");
-  if (scheme == std::string::npos)
+  if (scheme == std::string::npos || url.rfind("http", 0) != 0)
     return false;
   start = scheme + 3;
   const size_t end = url.find('/', start);

@@ -69,6 +69,7 @@ void Client::Refresh()
 {
   auto nextGuide = std::chrono::steady_clock::now();
   auto nextPlaylist = nextGuide + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
+  bool cacheFirst = true; // a start: the guide copy from the last run, when it is recent
   while (!m_stop)
   {
     const auto now = std::chrono::steady_clock::now();
@@ -76,22 +77,24 @@ void Client::Refresh()
     if (now >= nextPlaylist && !m_streamOpen)
     {
       nextPlaylist = now + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
-      if (ReloadPlaylist())
-        loadGuide = true; // new channels need their guide
+      if (ReloadPlaylist() && !loadGuide)
+        loadGuide = cacheFirst = true; // new channels need their guide, from the copy
     }
     if (loadGuide)
     {
-      nextGuide = now + std::chrono::hours(GUIDE_REFRESH_HOURS);
+      if (!cacheFirst || now >= nextGuide)
+        nextGuide = now + std::chrono::hours(GUIDE_REFRESH_HOURS);
       std::vector<Channel> channels;
       {
         std::lock_guard<std::mutex> lock(m_mutex);
         channels = m_channels;
       }
-      if (m_guide.Load(m_guideUrl, channels))
+      if (m_guide.Load(m_guideUrl, channels, cacheFirst))
       {
         for (const Channel& channel : channels)
           TriggerEpgUpdate(static_cast<unsigned int>(channel.uid));
       }
+      cacheFirst = false;
     }
     // a skipped list reload (a stream was playing) is tried again in ten minutes
     const auto wake = std::min(nextGuide, std::max(nextPlaylist, now + std::chrono::minutes(10)));
