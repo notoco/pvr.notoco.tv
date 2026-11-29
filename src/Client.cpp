@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <malloc.h>
 #include <cstring>
 #include <kodi/gui/dialogs/Numeric.h>
 #include <kodi/gui/dialogs/Select.h>
@@ -21,6 +22,7 @@ constexpr time_t ARCHIVE_LEAD = 0;         // seconds an archive programme start
 constexpr int ARCHIVE_CHOICE_SECONDS = 30; // the chosen archive start waits this long for Kodi
 constexpr int PLAYLIST_REFRESH_HOURS = 4;
 constexpr int GUIDE_REFRESH_HOURS = 12;
+constexpr int TRIM_AFTER_SECONDS = 30; // Kodi has freed its player buffers by then
 const char* const OPENED_PROGRAMME_FILE = "special://profile/addon_data/pvr.notoco.tv/opened.txt";
 } // namespace
 
@@ -106,9 +108,26 @@ void Client::Refresh()
       cacheFirst = false;
     }
     // a skipped list reload (a stream was playing) is tried again in ten minutes
-    const auto wake = std::min(nextGuide, std::max(nextPlaylist, now + std::chrono::minutes(10)));
+    auto wake = std::min(nextGuide, std::max(nextPlaylist, now + std::chrono::minutes(10)));
     std::unique_lock<std::mutex> lock(m_mutex);
-    m_stopCondition.wait_until(lock, wake, [this] { return m_stop.load(); });
+    // Kodi frees its player buffers but glibc keeps the memory (300 MB after an evening of TV)
+    if (m_trimPending && m_streamOpen)
+      m_trimPending = false; // a new stream: trimmed after it closes
+    if (m_trimPending)
+    {
+      const auto trimAt = m_closedAt + std::chrono::seconds(TRIM_AFTER_SECONDS);
+      if (std::chrono::steady_clock::now() >= trimAt)
+      {
+        m_trimPending = false;
+        lock.unlock();
+        malloc_trim(0);
+        continue;
+      }
+      wake = std::min(wake, trimAt);
+    }
+    const bool trimWaiting = m_trimPending;
+    m_stopCondition.wait_until(lock, wake,
+                               [this, trimWaiting] { return m_stop.load() || (m_trimPending && !trimWaiting); });
   }
 }
 
@@ -404,6 +423,12 @@ void Client::CloseLiveStream()
   m_archiveReader.Close();
   m_recorder->SetPlaybackActive(false);
   m_streamOpen = false;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_trimPending = true;
+    m_closedAt = std::chrono::steady_clock::now();
+  }
+  m_stopCondition.notify_all();
 }
 
 int Client::ReadLiveStream(unsigned char* buffer, unsigned int size)

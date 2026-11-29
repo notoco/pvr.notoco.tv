@@ -107,6 +107,9 @@ private:
   bool m_channelGroups = false;
   bool m_guideReady = false; // the guide copy was read at the start
   std::atomic<bool> m_streamOpen{false};
+  // a stream closed at m_closedAt: Kodi's freed memory is given back to the system TRIM_AFTER_SECONDS later
+  bool m_trimPending = false;
+  std::chrono::steady_clock::time_point m_closedAt;
 
   std::mutex m_mutex;
   std::vector<Channel> m_channels;
