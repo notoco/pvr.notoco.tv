@@ -121,7 +121,9 @@ class ResumePlayer(xbmc.Player):
     def onAVStarted(self) -> None:
         self.save_position()
         addon = xbmcaddon.Addon(ADDON_ID)
-        if not addon.getSettingBool('resumeArchive') or not xbmc.getCondVisibility('PVR.IsPlayingEpgTag'):
+        # an archive programme plays as its channel (PVR.IsPlayingEpgTag is false): opened.txt,
+        # fresh and removed by the add-on for live TV, is what tells it apart
+        if not addon.getSettingBool('resumeArchive'):
             return
         # "<channel uid>:<programme start> <duration> <written at>" from the add-on
         fields = read_text(OPENED_PATH).split()
