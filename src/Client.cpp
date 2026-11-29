@@ -536,6 +536,20 @@ PVR_ERROR Client::GetStreamTimes(kodi::addon::PVRStreamTimes& times)
  * Recordings
  **************************************************************************/
 
+PVR_ERROR Client::GetDriveSpace(uint64_t& total, uint64_t& used)
+{
+  // the recording folder's disk (Kodi's backend information), in KiB
+  uint64_t capacity = 0;
+  uint64_t free = 0;
+  uint64_t available = 0;
+  if (m_recordingFolder.empty() || !kodi::vfs::GetDiskSpace(m_recordingFolder, capacity, free, available) ||
+      capacity == 0)
+    return PVR_ERROR_NOT_IMPLEMENTED;
+  total = capacity / 1024;
+  used = (capacity - available) / 1024;
+  return PVR_ERROR_NO_ERROR;
+}
+
 PVR_ERROR Client::GetRecordingsAmount(bool deleted, int& amount)
 {
   amount = deleted ? 0 : static_cast<int>(m_recorder->GetRecordings().size());
@@ -558,6 +572,9 @@ PVR_ERROR Client::GetRecordings(bool deleted, kodi::addon::PVRRecordingsResultSe
     recording.SetGenreType(item.genreType ? item.genreType : EPG_GENRE_USE_STRING);
     recording.SetGenreSubType(EPG_GENRE_USE_STRING);
     recording.SetGenreDescription(item.genre);
+    recording.SetYear(item.year);
+    recording.SetSeriesNumber(item.season);
+    recording.SetEpisodeNumber(item.episode);
     recording.SetSizeInBytes(item.size);
     recording.SetChannelName(item.channelName);
     recording.SetChannelUid(item.channelUid);
@@ -668,6 +685,9 @@ RecorderTimer Client::ToRecorderTimer(const kodi::addon::PVRTimer& timer)
     item.genre = programme.genre;
     item.genreType = programme.genreType;
     item.icon = programme.icon;
+    item.year = programme.year;
+    item.season = programme.season;
+    item.episode = programme.episode;
     if (item.plot.empty())
       item.plot = programme.plot;
   }

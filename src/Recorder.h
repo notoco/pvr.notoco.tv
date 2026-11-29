@@ -35,6 +35,9 @@ struct RecorderTimer
   std::string genre;
   int genreType = 0;
   std::string icon;
+  int year = 0;
+  int season = -1; // -1 unknown
+  int episode = -1;
   time_t start = 0;
   time_t end = 0;
   unsigned int marginStart = 0; // minutes
@@ -57,6 +60,9 @@ struct RecorderRecording
   std::string genre;
   int genreType = 0;
   std::string icon;
+  int year = 0;
+  int season = -1; // -1 unknown
+  int episode = -1;
   time_t start = 0;
   int duration = 0;
   int64_t size = 0;

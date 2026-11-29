@@ -453,6 +453,9 @@ void Recorder::Record(RecorderTimer timer)
     recording.genre = timer.genre;
     recording.genreType = timer.genreType;
     recording.icon = timer.icon;
+    recording.year = timer.year;
+    recording.season = timer.season;
+    recording.episode = timer.episode;
     recording.start = from;
     recording.duration = static_cast<int>(to - from);
     kodi::vfs::FileStatus status;
@@ -501,6 +504,9 @@ void Recorder::Load()
     timer.genre = node.attribute("genre").as_string();
     timer.genreType = node.attribute("genreType").as_int();
     timer.icon = node.attribute("icon").as_string();
+    timer.year = node.attribute("year").as_int();
+    timer.season = node.attribute("season").as_int(-1);
+    timer.episode = node.attribute("episodeNumber").as_int(-1);
     timer.start = static_cast<time_t>(node.attribute("start").as_llong());
     timer.end = static_cast<time_t>(node.attribute("end").as_llong());
     timer.marginStart = node.attribute("marginStart").as_uint();
@@ -524,6 +530,9 @@ void Recorder::Load()
     recording.genre = node.attribute("genre").as_string();
     recording.genreType = node.attribute("genreType").as_int();
     recording.icon = node.attribute("icon").as_string();
+    recording.year = node.attribute("year").as_int();
+    recording.season = node.attribute("season").as_int(-1);
+    recording.episode = node.attribute("episodeNumber").as_int(-1);
     recording.size = node.attribute("size").as_llong();
     recording.start = static_cast<time_t>(node.attribute("start").as_llong());
     recording.duration = node.attribute("duration").as_int();
@@ -549,6 +558,12 @@ void Recorder::Save()
     node.append_attribute("genre") = timer.genre.c_str();
     node.append_attribute("genreType") = timer.genreType;
     node.append_attribute("icon") = timer.icon.c_str();
+    if (timer.year > 0)
+      node.append_attribute("year") = timer.year;
+    if (timer.season >= 0)
+      node.append_attribute("season") = timer.season;
+    if (timer.episode >= 0)
+      node.append_attribute("episodeNumber") = timer.episode;
     node.append_attribute("start") = static_cast<long long>(timer.start);
     node.append_attribute("end") = static_cast<long long>(timer.end);
     node.append_attribute("marginStart") = timer.marginStart;
@@ -572,6 +587,12 @@ void Recorder::Save()
     node.append_attribute("genre") = recording.genre.c_str();
     node.append_attribute("genreType") = recording.genreType;
     node.append_attribute("icon") = recording.icon.c_str();
+    if (recording.year > 0)
+      node.append_attribute("year") = recording.year;
+    if (recording.season >= 0)
+      node.append_attribute("season") = recording.season;
+    if (recording.episode >= 0)
+      node.append_attribute("episodeNumber") = recording.episode;
     node.append_attribute("size") = static_cast<long long>(recording.size);
     node.append_attribute("start") = static_cast<long long>(recording.start);
     node.append_attribute("duration") = recording.duration;
