@@ -44,7 +44,7 @@ RESUME_PATH = 'special://profile/addon_data/pvr.notoco.tv/resume.json'
 OPENED_FRESH_SECONDS = 60  # opened.txt older than this belongs to an earlier playback
 RESUME_FROM_SECONDS = 60  # a programme watched less than this starts from its beginning
 WATCHED_END_SECONDS = 120  # a programme watched up to this close to its end is finished
-RESUME_KEEP_DAYS = 14  # longer than any archive
+RESUME_KEEP_DAYS = 10  # the longest archive
 TRACK_SECONDS = 5  # how often the playing position is read
 
 
