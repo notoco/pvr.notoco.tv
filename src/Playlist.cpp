@@ -108,6 +108,7 @@ bool LoadPlaylist(const std::string& path, std::vector<Channel>& channels)
       pending.logo = Attribute(line, "tvg-logo");
       const std::string days = Attribute(line, "timeshift");
       pending.archiveDays = days.empty() ? 0 : std::atoi(days.c_str());
+      pending.number = std::atoi(Attribute(line, "tvg-chno").c_str()); // 0: none, the list order
       AddGroups(Attribute(line, "group-title"), pending.groups);
       infoRead = true;
     }
@@ -121,7 +122,8 @@ bool LoadPlaylist(const std::string& path, std::vector<Channel>& channels)
       if (pending.name.empty())
         pending.name = pending.tvgName;
       pending.uid = StableId(pending.name);
-      pending.number = static_cast<int>(channels.size()) + 1;
+      if (pending.number <= 0)
+        pending.number = static_cast<int>(channels.size()) + 1;
       channels.push_back(pending);
       infoRead = false;
     }

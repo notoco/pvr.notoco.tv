@@ -1,7 +1,7 @@
 /*
  *  M3U channel list: #EXTINF with tvg-id, tvg-name, tvg-logo, timeshift (archive days), group-title
  *  (groups split by ';') and the channel name after the comma, an optional #EXTGRP line; the next
- *  line is the stream URL. Channels are numbered by order.
+ *  line is the stream URL. Channels are numbered by tvg-chno, else by order.
  */
 
 #pragma once
