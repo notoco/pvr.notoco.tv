@@ -64,6 +64,13 @@ public:
   int64_t SeekLiveStream(int64_t position, int whence) override;
   int64_t LengthLiveStream() override;
   bool CanPauseStream() override { return true; }
+  // Kodi's FFmpeg reads a seekable stream in blocks of this size (4 KB otherwise: 400 calls a
+  // second); 64 KB like Tvheadend's default
+  PVR_ERROR GetStreamReadChunkSize(int& chunksize) override
+  {
+    chunksize = 64 * 1024;
+    return PVR_ERROR_NO_ERROR;
+  }
   bool CanSeekStream() override { return m_archive; }
   bool IsRealTimeStream() override { return m_archive ? m_live && m_archiveReader.AtLiveEdge() : true; }
   PVR_ERROR GetStreamTimes(kodi::addon::PVRStreamTimes& times) override;

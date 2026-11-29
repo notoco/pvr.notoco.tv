@@ -13,7 +13,8 @@ namespace notoco
 
 namespace
 {
-constexpr size_t MAX_BUFFERED = 256 * 1024 * 1024; // a long pause keeps downloading, the oldest data goes first
+constexpr size_t MAX_BUFFERED =
+    64 * 1024 * 1024; // a pause keeps downloading (about a minute), the oldest data goes first
 constexpr int OPEN_TIMEOUT_MS = 15000;
 constexpr int READ_TIMEOUT_MS = 20000;
 constexpr double BURST_SECONDS = 10.0;

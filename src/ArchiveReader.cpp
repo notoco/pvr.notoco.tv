@@ -13,7 +13,9 @@ namespace notoco
 namespace
 {
 constexpr int64_t TS_PACKET = 188;
-constexpr double SLOT_FACTOR = 2.0;
+// slot size / segment size of the first segment: the provider's segments are close to a constant
+// bitrate (7.4 Mbit/s; the largest of 150 segments was at most 1.47x the smallest on 12 channels)
+constexpr double SLOT_FACTOR = 1.75;
 constexpr time_t PLAYLIST_SPAN = 4 * 3600; // seconds of archive per playlist request
 constexpr time_t LIVE_LOOKBACK = 60;       // seconds of archive a live start chooses from
 constexpr size_t PREFETCH = 3;             // segments downloaded ahead of the read position
