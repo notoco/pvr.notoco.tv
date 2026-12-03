@@ -78,7 +78,16 @@ public:
     m_futureDays = futureDays;
   }
 
+  // the last load had a clock earlier than this build or the guide copy (no time from the network
+  // yet after a power cut): it kept every day; true once the clock is right, a load is due then
+  bool ClockCorrected() const { return m_clockUnsure && std::time(nullptr) >= m_clockFloor; }
+  bool ClockUnsure() const { return m_clockUnsure; }
+
 private:
+  std::atomic<bool> m_clockUnsure{false};
+  std::atomic<time_t> m_clockFloor{0};
+  time_t m_loadedFrom = 0; // the days of the last load (0: no limit), m_mutex
+  time_t m_loadedTo = 0;
   std::atomic<int> m_pastDays{-1};
   std::atomic<int> m_futureDays{-1};
   std::mutex m_mutex;

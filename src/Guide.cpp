@@ -41,6 +41,44 @@ std::string CacheFile(const std::string& url)
 }
 
 // XMLTV time: 20261127180000 +0100
+// the build's date: a clock earlier than this is wrong
+time_t BuildTime()
+{
+  static const char* const months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  char month[4] = {};
+  std::tm parts{};
+  if (std::sscanf(__DATE__, "%3s %d %d", month, &parts.tm_mday, &parts.tm_year) != 3)
+    return 0;
+  const char* found = std::strstr(months, month);
+  if (!found)
+    return 0;
+  parts.tm_mon = static_cast<int>((found - months) / 3);
+  parts.tm_year -= 1900;
+  return timegm(&parts);
+}
+
+// the programmes of a channel inside [from, to) the same in both (0: no limit)
+bool SameInRange(const std::vector<Programme>& left, const std::vector<Programme>& right, time_t from, time_t to)
+{
+  const auto inside = [from, to](const Programme& programme)
+  { return (!from || programme.end > from) && (!to || programme.start < to); };
+  auto leftEntry = left.begin();
+  auto rightEntry = right.begin();
+  while (true)
+  {
+    while (leftEntry != left.end() && !inside(*leftEntry))
+      ++leftEntry;
+    while (rightEntry != right.end() && !inside(*rightEntry))
+      ++rightEntry;
+    if (leftEntry == left.end() || rightEntry == right.end())
+      return leftEntry == left.end() && rightEntry == right.end();
+    if (!(*leftEntry == *rightEntry))
+      return false;
+    ++leftEntry;
+    ++rightEntry;
+  }
+}
+
 constexpr size_t MAX_ACTORS = 8; // the guide's cast lists up to 40 roles, the info shows a few
 
 // <episode-num system="onscreen">: "S6E68", "S1 E4", "S1E2/3", "E991", "S1", "3", "S3E10-ost." (ost.: the last one)
@@ -360,14 +398,26 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     }
   }
 
+  // A clock earlier than this build or than the guide copy is not set yet (after a power cut the
+  // box had 27 days less for ten minutes, and the guide came out empty): every day is kept and
+  // the guide is read again once the clock is right.
+  const time_t now = std::time(nullptr);
+  time_t floor = BuildTime();
+  if (kodi::vfs::StatFile(cache, status))
+    floor = std::max<time_t>(floor, status.GetModificationTime() - 3600);
+  m_clockFloor = floor;
+  m_clockUnsure = now < floor;
+  // Kodi's guide days; the future end moves on until the next load (GUIDE_REFRESH_HOURS): a day more
+  const int pastDays = m_pastDays;
+  const int futureDays = m_futureDays;
+  const time_t from = !m_clockUnsure && pastDays >= 0 ? now - pastDays * 86400 : 0;
+  const time_t to = !m_clockUnsure && futureDays >= 0 ? now + (futureDays + 1) * 86400 : 0;
+  if (m_clockUnsure)
+    kodi::Log(ADDON_LOG_WARNING, "Guide - the clock is not set yet, every day kept");
+
   std::map<int, std::vector<Programme>> programmes;
   {
-    // Kodi's guide days; the future end moves on until the next load (GUIDE_REFRESH_HOURS): a day more
-    const time_t now = std::time(nullptr);
-    const int pastDays = m_pastDays;
-    const int futureDays = m_futureDays;
-    XmltvScanner scanner(channels, pastDays >= 0 ? now - pastDays * 86400 : 0,
-                         futureDays >= 0 ? now + (futureDays + 1) * 86400 : 0);
+    XmltvScanner scanner(channels, from, to);
     if (!Scan(data, scanner) && scanner.Programmes().empty())
     {
       kodi::Log(ADDON_LOG_ERROR, "Guide - no guide");
@@ -386,16 +436,22 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     programmeCount += channel.second.size();
   {
     std::lock_guard<std::mutex> lock(m_mutex);
+    // Only the days both loads have are compared: the days move on between loads, and the
+    // programmes gained at the future end Kodi reads itself with its own guide update.
+    const time_t compareFrom = std::max(from, m_loadedFrom);
+    const time_t compareTo = !to ? m_loadedTo : !m_loadedTo ? to : std::min(to, m_loadedTo);
+    static const std::vector<Programme> none;
     for (const Channel& channel : channels)
     {
-      const auto now = programmes.find(channel.uid);
+      const auto current = programmes.find(channel.uid);
       const auto before = m_programmes.find(channel.uid);
-      const bool hasNow = now != programmes.end();
-      const bool hadBefore = before != m_programmes.end();
-      if (hasNow != hadBefore || (hasNow && now->second != before->second))
+      if (!SameInRange(current != programmes.end() ? current->second : none,
+                       before != m_programmes.end() ? before->second : none, compareFrom, compareTo))
         changed.push_back(channel.uid);
     }
     m_programmes = std::move(programmes);
+    m_loadedFrom = from;
+    m_loadedTo = to;
   }
   kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide, %zu programmes (days %d/%d), %zu changed",
             withGuide, channels.size(), programmeCount, m_pastDays.load(), m_futureDays.load(), changed.size());

@@ -89,6 +89,8 @@ void Client::Refresh()
         loadGuide = cacheFirst = true; // Kodi's guide days changed: the copy read again
       m_windowChanged = false;
     }
+    if (m_guide.ClockCorrected())
+      loadGuide = cacheFirst = true; // the clock is set now: the guide's days again
     if (now >= nextPlaylist && !m_streamOpen)
     {
       nextPlaylist = now + std::chrono::hours(PLAYLIST_REFRESH_HOURS);
@@ -116,6 +118,8 @@ void Client::Refresh()
     }
     // a skipped list reload (a stream was playing) is tried again in ten minutes
     auto wake = std::min(nextGuide, std::max(nextPlaylist, now + std::chrono::minutes(10)));
+    if (m_guide.ClockUnsure())
+      wake = std::min(wake, now + std::chrono::minutes(1)); // waiting for the clock
     std::unique_lock<std::mutex> lock(m_mutex);
     // Kodi frees its player buffers but glibc keeps the memory (300 MB after an evening of TV)
     if (m_trimPending && m_streamOpen)
