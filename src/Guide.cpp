@@ -57,11 +57,11 @@ time_t BuildTime()
   return timegm(&parts);
 }
 
-// the programmes of a channel inside [from, to) the same in both (0: no limit)
+// the programmes of a channel starting inside [from, to) the same in both (0: no limit)
 bool SameInRange(const std::vector<Programme>& left, const std::vector<Programme>& right, time_t from, time_t to)
 {
   const auto inside = [from, to](const Programme& programme)
-  { return (!from || programme.end > from) && (!to || programme.start < to); };
+  { return (!from || programme.start >= from) && (!to || programme.start < to); };
   auto leftEntry = left.begin();
   auto rightEntry = right.begin();
   while (true)
@@ -436,18 +436,28 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     programmeCount += channel.second.size();
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    // Only the days both loads have are compared: the days move on between loads, and the
-    // programmes gained at the future end Kodi reads itself with its own guide update.
+    // Only the time both loads cover is compared: Kodi's days move on between loads and every
+    // new guide file starts a day later and ends a day later. Kodi reads the new days itself with
+    // its own guide update and keeps the dropped ones; a programme changed inside is what it needs.
     const time_t compareFrom = std::max(from, m_loadedFrom);
     const time_t compareTo = !to ? m_loadedTo : !m_loadedTo ? to : std::min(to, m_loadedTo);
-    static const std::vector<Programme> none;
     for (const Channel& channel : channels)
     {
       const auto current = programmes.find(channel.uid);
       const auto before = m_programmes.find(channel.uid);
-      if (!SameInRange(current != programmes.end() ? current->second : none,
-                       before != m_programmes.end() ? before->second : none, compareFrom, compareTo))
+      const bool hasCurrent = current != programmes.end() && !current->second.empty();
+      const bool hadBefore = before != m_programmes.end() && !before->second.empty();
+      if (hasCurrent != hadBefore)
         changed.push_back(channel.uid);
+      else if (hasCurrent)
+      {
+        const time_t dataFrom = std::max(current->second.front().start, before->second.front().start);
+        // the shorter guide's last programme may be cut: compared up to its start
+        const time_t dataTo = std::min(current->second.back().start, before->second.back().start);
+        if (!SameInRange(current->second, before->second, std::max(compareFrom, dataFrom),
+                         compareTo ? std::min(compareTo, dataTo) : dataTo))
+          changed.push_back(channel.uid);
+      }
     }
     m_programmes = std::move(programmes);
     m_loadedFrom = from;
