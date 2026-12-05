@@ -13,8 +13,6 @@ namespace notoco
 
 namespace
 {
-constexpr size_t MAX_BUFFERED =
-    64 * 1024 * 1024; // a pause keeps downloading (about a minute), the oldest data goes first
 constexpr int OPEN_TIMEOUT_MS = 15000;
 constexpr int READ_TIMEOUT_MS = 20000;
 constexpr double BURST_SECONDS = 10.0;
@@ -222,7 +220,7 @@ void LiveReader::Push(const unsigned char* data, size_t size)
     std::lock_guard<std::mutex> lock(m_mutex);
     m_chunks.emplace_back(data, data + size);
     m_buffered += size;
-    while (m_buffered > MAX_BUFFERED && m_chunks.size() > 1)
+    while (m_buffered > m_maxBuffered && m_chunks.size() > 1)
     {
       m_buffered -= m_chunks.front().size() - m_frontOffset;
       m_chunks.pop_front();

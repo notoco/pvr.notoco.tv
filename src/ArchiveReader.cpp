@@ -18,7 +18,6 @@ constexpr int64_t TS_PACKET = 188;
 constexpr double SLOT_FACTOR = 1.75;
 constexpr time_t PLAYLIST_SPAN = 4 * 3600; // seconds of archive per playlist request
 constexpr time_t LIVE_LOOKBACK = 60;       // seconds of archive a live start chooses from
-constexpr size_t PREFETCH = 3;             // segments downloaded ahead of the read position
 constexpr size_t KEEP_BEHIND = 3;          // segments kept behind it (small backward seeks)
 constexpr size_t SPARE_BUFFERS = 3;        // buffers of forgotten segments kept for reuse
 constexpr size_t EXTEND_BEFORE_END = 60;   // segments left when a running programme is extended
@@ -61,19 +60,20 @@ void CopyNullPackets(unsigned char* buffer, int64_t offset, int64_t length)
   }
 }
 
-// a slow open logged with its parts: the provider's playlist or its first segment
-void LogSlowOpen(const char* what, std::chrono::steady_clock::time_point begin,
-                 std::chrono::steady_clock::time_point fetched)
+} // namespace
+
+void ArchiveReader::NoteOpen(const char* what, std::chrono::steady_clock::time_point begin,
+                             std::chrono::steady_clock::time_point fetched)
 {
   using std::chrono::milliseconds;
   const auto now = std::chrono::steady_clock::now();
-  if (now - begin < std::chrono::seconds(1))
-    return;
-  kodi::Log(ADDON_LOG_WARNING, "ArchiveReader - slow %s: playlist %lld ms, first segment %lld ms", what,
-            static_cast<long long>(std::chrono::duration_cast<milliseconds>(fetched - begin).count()),
-            static_cast<long long>(std::chrono::duration_cast<milliseconds>(now - fetched).count()));
+  m_openPlaylistMs = static_cast<int>(std::chrono::duration_cast<milliseconds>(fetched - begin).count());
+  m_openSegmentMs = static_cast<int>(std::chrono::duration_cast<milliseconds>(now - fetched).count());
+  // a slow open logged with its parts: the provider's playlist or its first segment
+  if (now - begin >= std::chrono::seconds(1))
+    kodi::Log(ADDON_LOG_WARNING, "ArchiveReader - slow %s: playlist %d ms, first segment %d ms", what,
+              m_openPlaylistMs.load(), m_openSegmentMs.load());
 }
-} // namespace
 
 ArchiveReader::~ArchiveReader()
 {
@@ -90,7 +90,7 @@ bool ArchiveReader::Open(const std::string& liveUrl, time_t from)
   const bool fetched = FetchPlaylist(from, std::min<time_t>(PLAYLIST_SPAN, std::time(nullptr) - from), found);
   const auto playlistDone = std::chrono::steady_clock::now();
   const bool started = fetched && Start(liveUrl, found, false);
-  LogSlowOpen("archive", begin, playlistDone);
+  NoteOpen("archive", begin, playlistDone);
   if (!started)
   {
     kodi::Log(ADDON_LOG_ERROR, "ArchiveReader - no archive from %lld", static_cast<long long>(from));
@@ -109,7 +109,7 @@ bool ArchiveReader::OpenLive(const std::string& liveUrl, int delaySeconds)
   std::vector<Segment> found;
   if (!FetchPlaylist(now - LIVE_LOOKBACK, LIVE_LOOKBACK, found))
   {
-    LogSlowOpen("live", begin, std::chrono::steady_clock::now());
+    NoteOpen("live", begin, std::chrono::steady_clock::now());
     kodi::Log(ADDON_LOG_ERROR, "ArchiveReader - no live archive");
     return false;
   }
@@ -123,7 +123,7 @@ bool ArchiveReader::OpenLive(const std::string& liveUrl, int delaySeconds)
   }
   found.erase(found.begin(), found.begin() + static_cast<long>(chosen));
   const bool started = Start(liveUrl, found, true);
-  LogSlowOpen("live", begin, playlistDone);
+  NoteOpen("live", begin, playlistDone);
   return started;
 }
 
@@ -275,7 +275,7 @@ void ArchiveReader::Run()
       // forget segments far from the read position
       for (auto entry = m_cache.begin(); entry != m_cache.end();)
       {
-        if (entry->first + KEEP_BEHIND < m_wanted || entry->first > m_wanted + PREFETCH + 2)
+        if (entry->first + KEEP_BEHIND < m_wanted || entry->first > m_wanted + m_prefetch + 2)
         {
           if (m_spare.size() < SPARE_BUFFERS && entry->second.data.capacity() > 0)
             m_spare.push_back(std::move(entry->second.data));
@@ -285,7 +285,7 @@ void ArchiveReader::Run()
           ++entry;
       }
       target = m_slots.size();
-      for (size_t index = m_wanted; index < m_slots.size() && index <= m_wanted + PREFETCH; ++index)
+      for (size_t index = m_wanted; index < m_slots.size() && index <= m_wanted + m_prefetch; ++index)
       {
         if (!m_cache.count(index))
         {

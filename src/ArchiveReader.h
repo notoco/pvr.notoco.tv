@@ -16,6 +16,7 @@
 
 #include "Utils.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -63,6 +64,11 @@ public:
   bool AtLiveEdge();
   // what Kodi shows as the stream information
   bool GetStatus(Status& status);
+  // segments downloaded ahead of the read position (more: steadier on a weak line, about 5 MB each)
+  void SetPrefetch(size_t segments) { m_prefetch = std::max<size_t>(1, segments); }
+  // the last open: milliseconds of the playlist and of the first segment
+  int OpenPlaylistMs() const { return m_openPlaylistMs; }
+  int OpenSegmentMs() const { return m_openSegmentMs; }
 
 private:
   struct Slot
@@ -98,6 +104,13 @@ private:
   bool AtBroadcast() const;
   // tokens of the live pacing for the time since the last refill
   void Refill();
+  // the times of an open, a slow one logged
+  void NoteOpen(const char* what, std::chrono::steady_clock::time_point begin,
+                std::chrono::steady_clock::time_point fetched);
+
+  std::atomic<size_t> m_prefetch{3};
+  std::atomic<int> m_openPlaylistMs{0};
+  std::atomic<int> m_openSegmentMs{0};
 
   std::string m_liveUrl;
   bool m_live = false;

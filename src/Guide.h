@@ -10,6 +10,7 @@
 
 #include "Playlist.h"
 
+#include <algorithm>
 #include <atomic>
 #include <ctime>
 #include <map>
@@ -71,6 +72,28 @@ public:
   // the programme of a channel starting at a time
   bool Find(int channelUid, time_t start, Programme& programme);
 
+  // Details: 0 all, 1 without the cast and director (the most memory), 2 titles only
+  // cacheHours: a guide copy younger than this is used at a start (the refresh time)
+  void SetOptions(int cacheHours, int details)
+  {
+    m_cacheHours = std::max(1, cacheHours);
+    m_details = details;
+  }
+
+  struct Stats
+  {
+    size_t channels = 0; // with a guide
+    size_t programmes = 0;
+    size_t changed = 0;  // in the last load
+    time_t loadedAt = 0; // the last load
+    time_t fileTime = 0; // the guide copy's download
+  };
+  Stats GetStats()
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_stats;
+  }
+
   // the days of the guide Kodi shows (EPG_TIMEFRAME_UNLIMITED -1: all); used by the next Load()
   void SetWindow(int pastDays, int futureDays)
   {
@@ -88,6 +111,9 @@ private:
   std::atomic<time_t> m_clockFloor{0};
   time_t m_loadedFrom = 0; // the days of the last load (0: no limit), m_mutex
   time_t m_loadedTo = 0;
+  std::atomic<int> m_cacheHours{12};
+  std::atomic<int> m_details{0};
+  Stats m_stats; // m_mutex
   std::atomic<int> m_pastDays{-1};
   std::atomic<int> m_futureDays{-1};
   std::mutex m_mutex;

@@ -22,10 +22,12 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
   goes back.
 - **Guide**: genre colours from the XMLTV categories. The XMLTV file is unpacked and scanned piece
   by piece and only the list's channels are parsed (epg.ovh/plar.gz, 10 days: under 50 MB of memory
-  instead of 600). A copy younger than 12 hours is used at a start without a download.
+  instead of 600). A copy younger than the refresh time (12 hours) is used at a start without a download.
 - **Channel list**: read again every 4 hours (when nothing plays), its groups optionally as Kodi's
-  channel groups.
+  channel groups; only chosen groups can be shown.
 - **Stream information** (Kodi's player process info): server, time shift, bitrate and download speed.
+- **Settings without a restart** and a **Tools** category: refresh the list or the guide now, clear
+  the resume positions, a timed connection test and an add-on status (memory, slow channel starts).
 
 ## Installation
 
@@ -38,15 +40,66 @@ Kodi installs FFmpeg Tools from the CoreELEC repository together with the add-on
 
 ## Settings
 
+Changes apply at once, without restarting the add-on (only *Channel groups from the list* restarts it,
+Kodi reads that capability once). Options marked *advanced* show at Kodi's Advanced settings level.
+
+**Channels**
+
 | Setting | What it does |
 | --- | --- |
 | Channel list source | A file (local or network path) or a typed web address of the M3U list |
 | Channel groups from the list | The `group-title` groups as Kodi's channel groups (off by default) |
+| Channel groups to show | A multi-select of the list's groups; fewer channels = less memory, a faster guide. Channels without a group always show |
+| Channel numbers *(advanced)* | From the list (`tvg-chno`) or 1, 2, 3… in order |
+| Refresh the channel list every *(advanced)* | 1–24 h (4); never while a channel plays (one connection) |
+| Backup server *(advanced)* | `host:port` used when the server from the list fails, empty = none |
+
+**Programme guide**
+
+| Setting | What it does |
+| --- | --- |
 | Programme guide (XMLTV) URL | Address or path, plain or .gz; `https://epg.ovh/plar.gz` has 8 days back for the archive |
-| Backup server | `host:port` used when the server from the list fails, empty = none |
+| Refresh the guide every *(advanced)* | 1–24 h (12); Kodi gets only the channels that changed |
+| Guide details *(advanced)* | All / without the cast / titles only (less memory) |
+
+**Playback**
+
+| Setting | What it does |
+| --- | --- |
+| Time shift | Live TV from the archive (pause, rewind); off = the plain live stream |
 | Live delay | 3–30 s behind the broadcast, below about 8 s the picture may stop for a moment |
-| Resume archive programmes | Asks "Resume from…" for a programme watched in part (off by default) |
+| Download ahead *(advanced)* | 2 / 3 / 5 segments (about 5 MB each) ahead of the picture |
+| Pause buffer of channels without an archive *(advanced)* | 16–256 MB (64) |
+| \|<< and >>\| keys in live TV | From the start of the programme / back to the broadcast; off = Kodi's own keys |
+| Resume archive programmes | Remembers where a programme from the archive stopped (off by default) |
+| Ask before resuming | Off = plays on at once, with a notification |
+| Remember from, Keep positions for *(advanced)* | 1–15 minutes watched (1), 1–30 days (10) |
+
+**Recordings**
+
+| Setting | What it does |
+| --- | --- |
 | Recording folder | Where recordings are saved (local or network) |
+| Ask when to download | Off = as soon as the programme is in the archive |
+| Download only at set hours | From–to hour (for example 2:00–7:00); a timer with a time of its own ignores it |
+| Subfolders | None / per channel / per title |
+| File name *(advanced)* | `Title - episode (channel) date`, without the channel, or the date first |
+| Delete recordings older than | 1–365 days, Never by default |
+| Keep free on the disk *(advanced)* | 100–5000 MB (200) |
+| Notify when a recording is ready | Errors are always shown |
+
+**Tools** (buttons; the settings close and the action runs)
+
+| Button | What it does |
+| --- | --- |
+| Refresh the channel list now | After playback stops when the list is the provider's |
+| Download the guide now | Without the saved copy, a notification with the result |
+| Clear resume positions | After a question |
+| Connection test | Live playlist, archive playlist and one segment of the provider, timed (only while nothing plays) |
+| Add-on status | Channels, guide, server, playback, recordings, Kodi's memory, the last slow channel starts |
+
+The buttons send `NotifyAll(pvr.notoco.tv,<action>)`; `service.py` writes `<action> <time>` to the hidden
+`command` setting and Kodi passes it to the add-on with its settings (a binary add-on hears nothing else).
 
 ## How it works
 

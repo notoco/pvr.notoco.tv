@@ -22,7 +22,6 @@ namespace
 {
 const char* const CACHE_FOLDER = "special://profile/addon_data/pvr.notoco.tv/";
 const char* const OLD_CACHE_FILE = "special://profile/addon_data/pvr.notoco.tv/guide.xml"; // 1.1.4 and older
-constexpr int GUIDE_CACHE_HOURS = 12;
 constexpr size_t FEED_BYTES = 1024 * 1024; // unpacked bytes scanned at a time
 constexpr size_t COMPACT_BYTES = 4 * 1024 * 1024;
 
@@ -156,8 +155,9 @@ std::string Normalized(const std::string& name)
 class XmltvScanner
 {
 public:
-  // from, to: the programmes Kodi shows (0: no limit)
-  XmltvScanner(const std::vector<Channel>& channels, time_t from, time_t to) : m_from(from), m_to(to)
+  // from, to: the programmes Kodi shows (0: no limit); details: Guide::Details
+  XmltvScanner(const std::vector<Channel>& channels, time_t from, time_t to, int details = 0)
+      : m_from(from), m_to(to), m_details(details)
   {
     for (const Channel& channel : channels)
     {
@@ -300,9 +300,17 @@ private:
     programme.end = ParseTime(node.attribute("stop").as_string());
     programme.title = node.child("title").text().as_string();
     programme.episodeName = node.child("sub-title").text().as_string();
-    programme.plot = node.child("desc").text().as_string();
     programme.genre = node.child("category").text().as_string();
     programme.genreType = GenreType(programme.genre);
+    if (const pugi::xml_node number = node.find_child_by_attribute("episode-num", "system", "onscreen"))
+      ParseEpisode(number.text().as_string(), programme.season, programme.episode, programme.finale);
+    if (m_details == 2) // titles only: no descriptions, pictures or details
+    {
+      if (programme.start > 0 && programme.end > programme.start)
+        m_programmes[channel->second].push_back(std::move(programme));
+      return;
+    }
+    programme.plot = node.child("desc").text().as_string();
     programme.icon = node.child("icon").attribute("src").as_string();
     // details for Kodi's programme information: <date>2010</date>, <rating><value>12+</value>,
     // <star-rating><value>6/10</value>, <credits>
@@ -315,11 +323,12 @@ private:
     if (std::sscanf(node.child("star-rating").child("value").text().as_string(), "%d/%d", &stars, &scale) == 2 &&
         scale > 0)
       programme.starRating = std::clamp(stars * 10 / scale, 0, 10);
-    const pugi::xml_node credits = node.child("credits");
-    programme.cast = Credits(credits, "actor", MAX_ACTORS);
-    programme.director = Credits(credits, "director", 2);
-    if (const pugi::xml_node number = node.find_child_by_attribute("episode-num", "system", "onscreen"))
-      ParseEpisode(number.text().as_string(), programme.season, programme.episode, programme.finale);
+    if (m_details == 0) // the cast takes the most memory of the details
+    {
+      const pugi::xml_node credits = node.child("credits");
+      programme.cast = Credits(credits, "actor", MAX_ACTORS);
+      programme.director = Credits(credits, "director", 2);
+    }
     if (programme.start > 0 && programme.end > programme.start)
       m_programmes[channel->second].push_back(std::move(programme));
   }
@@ -330,6 +339,7 @@ private:
   std::map<int, std::vector<Programme>> m_programmes;
   time_t m_from;
   time_t m_to;
+  int m_details;
   pugi::xml_document m_document;
   std::string m_text;
   size_t m_offset = 0;
@@ -371,8 +381,8 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
 
   std::vector<unsigned char> data;
   kodi::vfs::FileStatus status;
-  const bool fresh = kodi::vfs::StatFile(cache, status) &&
-                     std::time(nullptr) - status.GetModificationTime() < GUIDE_CACHE_HOURS * 3600;
+  const bool fresh =
+      kodi::vfs::StatFile(cache, status) && std::time(nullptr) - status.GetModificationTime() < m_cacheHours * 3600;
   const bool fromCache = source != Source::DOWNLOAD && fresh && Download(cache, data, stop) && !data.empty();
   if (!fromCache && source == Source::CACHE_ONLY)
     return false;
@@ -417,7 +427,7 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
 
   std::map<int, std::vector<Programme>> programmes;
   {
-    XmltvScanner scanner(channels, from, to);
+    XmltvScanner scanner(channels, from, to, m_details);
     if (!Scan(data, scanner) && scanner.Programmes().empty())
     {
       kodi::Log(ADDON_LOG_ERROR, "Guide - no guide");
@@ -462,6 +472,11 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     m_programmes = std::move(programmes);
     m_loadedFrom = from;
     m_loadedTo = to;
+    m_stats.channels = withGuide;
+    m_stats.programmes = programmeCount;
+    m_stats.changed = changed.size();
+    m_stats.loadedAt = std::time(nullptr);
+    m_stats.fileTime = kodi::vfs::StatFile(cache, status) ? status.GetModificationTime() : 0;
   }
   kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide, %zu programmes (days %d/%d), %zu changed",
             withGuide, channels.size(), programmeCount, m_pastDays.load(), m_futureDays.load(), changed.size());

@@ -5,7 +5,8 @@
  *  of that time range are downloaded into one MPEG-TS file in the folder set by the user.
  *  The provider allows one connection: downloads only run while no stream is played and
  *  pause between segments as soon as playback starts. Timers and finished recordings are
- *  kept in addon_data/pvr.notoco.tv/recorder.xml.
+ *  kept in addon_data/pvr.notoco.tv/recorder.xml. The options (download hours, folders, file
+ *  names, how long recordings are kept) come from the settings and apply at once.
  */
 
 #pragma once
@@ -72,6 +73,25 @@ struct RecorderRecording
 class Recorder
 {
 public:
+  struct Options
+  {
+    int windowFrom = -1;                 // hour of day downloads may start (-1: any time)
+    int windowTo = -1;                   // hour they stop starting (the same as windowFrom: any time)
+    int subfolders = 0;                  // 0 none, 1 per channel, 2 per title
+    int naming = 0;                      // 0 "title - episode (channel) date", 1 without the channel, 2 date first
+    int keepDays = 0;                    // recordings older than this are deleted (0: kept)
+    int64_t reserve = 200 * 1024 * 1024; // free bytes left on the disk
+    bool notifyDone = true;
+
+    bool operator==(const Options& other) const
+    {
+      return windowFrom == other.windowFrom && windowTo == other.windowTo && subfolders == other.subfolders &&
+             naming == other.naming && keepDays == other.keepDays && reserve == other.reserve &&
+             notifyDone == other.notifyDone;
+    }
+    bool operator!=(const Options& other) const { return !(*this == other); }
+  };
+
   struct Callbacks
   {
     std::function<std::string(int channelUid)> channelUrl; // live URL .../mono.m3u8?token=...
@@ -104,6 +124,11 @@ public:
 
   // Playback owns the provider connection: downloads wait while it is active
   void SetPlaybackActive(bool active);
+  // the connection test of the settings owns it too (apart from playback)
+  void SetTestActive(bool active);
+  void SetOptions(const Options& options);
+  // the time the first waiting timer downloads (0: none)
+  time_t NextDownload();
 
 private:
   // the download thread: the first due timer
@@ -114,6 +139,12 @@ private:
   bool WaitForConnection();
   // the marked download ended, playback may take the connection
   void EndDownload();
+  // the hours of Options allow a download that has no time of its own
+  bool InWindow(time_t now) const;
+  // recordings older than Options::keepDays, with their files
+  void DeleteOld();
+  // the file of a timer's recording: folder, subfolder and name from the options
+  std::string RecordingFile(const RecorderTimer& timer, std::string folder);
   // timers and recordings from recorder.xml
   void Load();
   // timers and recordings to recorder.xml (m_mutex held)
@@ -132,8 +163,11 @@ private:
   unsigned int m_nextTimerId = 1;
   unsigned int m_cancelTimer = 0; // the timer being recorded was deleted
 
+  Options m_options; // m_mutex
   bool m_playback = false;
+  bool m_testing = false;
   bool m_downloading = false;
+  std::chrono::steady_clock::time_point m_lastCleanup;
   std::chrono::steady_clock::time_point m_playbackEnded;
 };
 

@@ -38,6 +38,8 @@ public:
   int Read(unsigned char* buffer, unsigned int size);
   // UTC start of the first segment (Kodi's time 0) and the end of the downloaded data after it
   bool GetTimes(time_t& start, int64_t& endMicroseconds);
+  // a pause keeps downloading up to this many bytes, the oldest data goes first
+  void SetBufferLimit(size_t bytes) { m_maxBuffered = bytes; }
 
 private:
   // the download thread: the live playlist and its new segments
@@ -52,6 +54,7 @@ private:
   void SleepFor(int milliseconds);
 
   std::string m_playlistUrl;
+  std::atomic<size_t> m_maxBuffered{64 * 1024 * 1024};
   std::thread m_thread;
   std::atomic<bool> m_stop{false};
   std::atomic<bool> m_failed{false};

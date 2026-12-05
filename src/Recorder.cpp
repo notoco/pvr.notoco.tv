@@ -35,11 +35,11 @@ int64_t FreeSpace(const std::string& folder)
   return static_cast<int64_t>(info.f_bavail) * static_cast<int64_t>(info.f_frsize);
 }
 
-constexpr int64_t SPACE_RESERVE = 200 * 1024 * 1024;
+constexpr int CLEANUP_MINUTES = 60; // old recordings are looked for this often
 
 // The .ts recording as .mp4 with the same streams; the path of the result, or the .ts on failure.
 // Local folders only (FFmpeg does not read Kodi's smb:// or nfs:// paths).
-std::string ToMp4(const std::string& ts)
+std::string ToMp4(const std::string& ts, int64_t reserve)
 {
   const std::string ffmpeg = kodi::vfs::TranslateSpecialProtocol(FFMPEG);
   if (ts.empty() || ts[0] != '/' || !kodi::vfs::FileExists(ffmpeg))
@@ -48,7 +48,7 @@ std::string ToMp4(const std::string& ts)
   kodi::vfs::FileStatus tsStatus;
   const int64_t available = FreeSpace(ts.substr(0, ts.rfind('/') + 1));
   if (kodi::vfs::StatFile(ts, tsStatus) && available >= 0 &&
-      available < static_cast<int64_t>(tsStatus.GetSize()) + SPACE_RESERVE)
+      available < static_cast<int64_t>(tsStatus.GetSize()) + reserve)
   {
     kodi::Log(ADDON_LOG_WARNING, "Recorder - no space for the .mp4 of %s, the .ts stays", ts.c_str());
     return ts;
@@ -237,6 +237,105 @@ bool Recorder::DeleteRecording(const std::string& id)
   return true;
 }
 
+void Recorder::SetTestActive(bool active)
+{
+  std::unique_lock<std::mutex> lock(m_mutex);
+  m_testing = active;
+  if (active)
+    m_condition.wait_for(lock, std::chrono::seconds(3), [this] { return !m_downloading; });
+  else
+    m_condition.notify_all();
+}
+
+void Recorder::SetOptions(const Options& options)
+{
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_options = options;
+    m_lastCleanup = {}; // a shorter keeping time applies now
+  }
+  m_condition.notify_all();
+}
+
+time_t Recorder::NextDownload()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  time_t next = 0;
+  for (const RecorderTimer& timer : m_timers)
+  {
+    if (!timer.error.empty() || timer.downloadAt < 0)
+      continue;
+    const time_t at = std::max(timer.downloadAt, timer.end + static_cast<time_t>(timer.marginEnd) * 60 + ARCHIVE_DELAY);
+    if (!next || at < next)
+      next = at;
+  }
+  return next;
+}
+
+bool Recorder::InWindow(time_t now) const
+{
+  // m_mutex held
+  const int from = m_options.windowFrom;
+  const int to = m_options.windowTo;
+  if (from < 0 || to < 0 || from == to)
+    return true;
+  std::tm parts{};
+  localtime_r(&now, &parts);
+  return from < to ? parts.tm_hour >= from && parts.tm_hour < to : parts.tm_hour >= from || parts.tm_hour < to;
+}
+
+void Recorder::DeleteOld()
+{
+  std::vector<std::string> files;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_options.keepDays <= 0)
+      return;
+    const time_t oldest = std::time(nullptr) - static_cast<time_t>(m_options.keepDays) * 86400;
+    for (const RecorderRecording& recording : m_recordings)
+    {
+      if (recording.start < oldest)
+        files.push_back(recording.file);
+    }
+    if (files.empty())
+      return;
+    m_recordings.erase(std::remove_if(m_recordings.begin(), m_recordings.end(),
+                                      [oldest](const RecorderRecording& item) { return item.start < oldest; }),
+                       m_recordings.end());
+    Save();
+  }
+  for (const std::string& file : files)
+  {
+    kodi::vfs::DeleteFile(file);
+    kodi::Log(ADDON_LOG_INFO, "Recorder - %s deleted (older than the keeping time)", file.c_str());
+  }
+  m_callbacks.recordingsChanged();
+}
+
+std::string Recorder::RecordingFile(const RecorderTimer& timer, std::string folder)
+{
+  Options options;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    options = m_options;
+  }
+  if (options.subfolders == 1 || options.subfolders == 2)
+  {
+    folder += SafeFileName(options.subfolders == 1 ? timer.channelName : timer.title) + "/";
+    kodi::vfs::CreateDirectory(folder);
+  }
+  const std::string name = timer.episodeName.empty() ? timer.title : timer.title + " - " + timer.episodeName;
+  const std::string date = LocalTime(timer.start, "%Y-%m-%d %H.%M");
+  std::string file;
+  if (options.naming == 1)
+    file = name + " " + date;
+  else if (options.naming == 2)
+    file = date + " " + name;
+  else
+    file = name + " (" + timer.channelName + ") " + date;
+  return folder + SafeFileName(file) + ".ts";
+}
+
 void Recorder::SetPlaybackActive(bool active)
 {
   std::unique_lock<std::mutex> lock(m_mutex);
@@ -256,7 +355,7 @@ bool Recorder::WaitForConnection()
   while (!m_stop)
   {
     const auto idle = std::chrono::steady_clock::now() - m_playbackEnded;
-    if (!m_playback && idle > std::chrono::seconds(RESUME_AFTER_PLAYBACK))
+    if (!m_playback && !m_testing && idle > std::chrono::seconds(RESUME_AFTER_PLAYBACK))
     {
       m_downloading = true;
       return true;
@@ -270,14 +369,29 @@ void Recorder::Run()
 {
   while (!m_stop)
   {
+    bool cleanup;
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      const auto now = std::chrono::steady_clock::now();
+      cleanup = m_lastCleanup == std::chrono::steady_clock::time_point() ||
+                now - m_lastCleanup >= std::chrono::minutes(CLEANUP_MINUTES);
+      if (cleanup)
+        m_lastCleanup = now;
+    }
+    if (cleanup)
+      DeleteOld();
+
     RecorderTimer due;
     bool found = false;
     {
       std::unique_lock<std::mutex> lock(m_mutex);
       const time_t now = std::time(nullptr);
+      // a timer with a time of its own ignores the download hours
+      const bool inWindow = InWindow(now);
       for (const RecorderTimer& timer : m_timers)
       {
         if (timer.error.empty() && timer.downloadAt >= 0 && now >= timer.downloadAt &&
+            (timer.downloadAt > 0 || inWindow) &&
             now > timer.end + static_cast<time_t>(timer.marginEnd) * 60 + ARCHIVE_DELAY)
         {
           due = timer;
@@ -329,9 +443,14 @@ void Recorder::Record(RecorderTimer timer)
   }
   if (folder.back() != '/' && folder.back() != '\\')
     folder += '/';
-  const std::string name = timer.episodeName.empty() ? timer.title : timer.title + " - " + timer.episodeName;
-  const std::string file =
-      folder + SafeFileName(name + " (" + timer.channelName + ") " + LocalTime(timer.start, "%Y-%m-%d %H.%M")) + ".ts";
+  const std::string file = RecordingFile(timer, folder);
+  int64_t reserve;
+  bool notifyDone;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    reserve = m_options.reserve;
+    notifyDone = m_options.notifyDone;
+  }
 
   setState(true, "");
   kodi::Log(ADDON_LOG_INFO, "Recorder - '%s' -> %s", timer.title.c_str(), file.c_str());
@@ -398,7 +517,7 @@ void Recorder::Record(RecorderTimer timer)
         seconds += item.duration;
       const int64_t needed = static_cast<int64_t>(data.size() / segment.duration * seconds);
       const int64_t available = FreeSpace(folder);
-      if (available >= 0 && available < needed + SPACE_RESERVE)
+      if (available >= 0 && available < needed + reserve)
       {
         kodi::Log(ADDON_LOG_ERROR, "Recorder - '%s' needs %lld bytes, %lld free", timer.title.c_str(),
                   static_cast<long long>(needed), static_cast<long long>(available));
@@ -423,7 +542,7 @@ void Recorder::Record(RecorderTimer timer)
 
   std::string result = file;
   if (!m_stop && !cancelled)
-    result = ToMp4(file);
+    result = ToMp4(file, reserve);
 
   if (m_stop || cancelled)
   {
@@ -469,7 +588,8 @@ void Recorder::Record(RecorderTimer timer)
   }
   kodi::Log(ADDON_LOG_INFO, "Recorder - '%s' done (%s), %zu segments, %zu missing", timer.title.c_str(), result.c_str(),
             segments.size(), missing);
-  Notify(30022, timer.title);
+  if (notifyDone)
+    Notify(30022, timer.title);
   m_callbacks.timersChanged();
   m_callbacks.recordingsChanged();
 }

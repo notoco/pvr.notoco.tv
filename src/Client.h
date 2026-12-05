@@ -15,6 +15,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,6 +33,11 @@ class ATTR_DLL_LOCAL Client : public kodi::addon::CInstancePVRClient
 public:
   explicit Client(const kodi::addon::IInstanceInfo& instance);
   ~Client() override;
+
+  // Kodi passes every setting after each save of the settings: a changed one applies at once
+  // (the next stream, the refresh thread); only the channel groups switch needs a restart.
+  // "command" carries the buttons of the Tools category (from service.py).
+  ADDON_STATUS ApplySetting(const std::string& name, const kodi::addon::CSettingValue& value);
 
   PVR_ERROR GetCapabilities(kodi::addon::PVRCapabilities& capabilities) override;
   PVR_ERROR GetBackendName(std::string& name) override;
@@ -93,8 +100,26 @@ public:
   PVR_ERROR DeleteTimer(const kodi::addon::PVRTimer& timer, bool forceDelete) override;
 
 private:
-  // a copy of the channel with a unique id
+  // a copy of the channel with a unique id (also one hidden by the groups: its timers record)
   bool FindChannel(int uid, Channel& channel);
+  // the settings read at the start
+  void ReadSettings();
+  // the recording options of the settings
+  Recorder::Options ReadRecorderOptions();
+  // the shown channels from the whole list: the chosen groups, the numbering; true when they changed
+  bool ApplyChannelFilter();
+  // the refresh thread wakes up for a changed setting or a command
+  void Wake();
+  // a button of the Tools category
+  void RunCommand(const std::string& action);
+  // a tool with a dialog on its own thread (one at a time)
+  void StartTool(std::function<void()> tool);
+  void ShowStatus();
+  void TestConnection();
+  void ChooseGroups();
+  std::string PlaylistPath();
+  std::string GuideUrl();
+  std::string RecordingFolder();
   // the programme has started and is still in the channel's archive
   bool InArchive(const kodi::addon::PVREPGTag& tag);
   // Kodi's timer with the channel and the guide data of its programme
@@ -103,20 +128,51 @@ private:
   void Refresh();
   // Kodi's guide days changed: the refresh thread reads the guide copy again with them
   void ReloadGuideWindow();
-  // the channel list again (not while a stream plays: the list may be the provider's); true when it changed
-  bool ReloadPlaylist();
-  // the groups of the channel list in their first order
-  std::vector<std::string> GroupNames();
+  // the channel list again (not while a stream plays: the list may be the provider's); true when the
+  // shown channels changed, loaded: the list was read
+  bool ReloadPlaylist(bool& loaded);
+  // the groups of the shown channels (all: of the whole list) in their first order
+  std::vector<std::string> GroupNames(bool all = false);
   // for service.py (resuming a programme): the archive programme just opened, removed for live TV
   void WriteOpenedProgramme(int channelUid, time_t start);
   // asks when the recording of a new timer is downloaded
   void AskDownloadTime(unsigned int timerId, time_t programmeEnd);
 
+  // settings: the strings and the group filter under m_mutex, the rest atomic
   std::string m_playlistPath;
   std::string m_guideUrl;
   std::string m_recordingFolder;
-  int m_liveDelay = 10;
-  bool m_channelGroups = false;
+  std::string m_backupServer;
+  std::vector<std::string> m_groupFilter; // shown groups, empty: all
+  std::atomic<int> m_liveDelay{10};
+  std::atomic<bool> m_timeShift{true};
+  std::atomic<int> m_numbering{0}; // 0 the list's tvg-chno, 1 in order
+  std::atomic<int> m_playlistHours{4};
+  std::atomic<int> m_guideHours{12};
+  std::atomic<int> m_guideDetails{0};
+  std::atomic<bool> m_askDownloadTime{true};
+  Recorder::Options m_recorderOptions; // m_mutex
+  bool m_channelGroups = false;        // Kodi reads the capabilities once: a change restarts the add-on
+  std::string m_lastCommand;           // m_mutex
+
+  // work for the refresh thread (m_mutex)
+  bool m_wake = false;
+  bool m_playlistDue = false; // read the list now (a new address or a button)
+  bool m_playlistNotify = false;
+  bool m_filterChanged = false; // groups or numbering: the shown channels again, no download
+  bool m_guideDue = false;      // download the guide now (the button)
+  bool m_guideReread = false;   // the guide again from its copy (a new address or detail level)
+
+  // channel starts over a second, for the status (m_mutex)
+  struct SlowOpen
+  {
+    time_t at = 0;
+    std::string channel;
+    int playlistMs = 0;
+    int segmentMs = 0;
+  };
+  std::deque<SlowOpen> m_slowOpens;
+  std::string m_playing;     // the channel playing, for the status (m_mutex)
   bool m_guideReady = false; // the guide copy was read at the start
   std::atomic<bool> m_streamOpen{false};
   // a stream closed at m_closedAt: Kodi's freed memory is given back to the system TRIM_AFTER_SECONDS later
@@ -125,7 +181,8 @@ private:
   std::chrono::steady_clock::time_point m_closedAt;
 
   std::mutex m_mutex;
-  std::vector<Channel> m_channels;
+  std::vector<Channel> m_allChannels; // the whole list
+  std::vector<Channel> m_channels;    // the shown ones
   Guide m_guide;
 
   // A programme from the guide plays as a channel stream (Kodi's "EPG as live"): the archive
@@ -142,6 +199,8 @@ private:
 
   std::thread m_refreshThread;
   std::thread m_askThread;
+  std::thread m_toolThread;
+  std::atomic<bool> m_toolRunning{false};
   std::atomic<bool> m_stop{false};
   std::condition_variable m_stopCondition;
 };
