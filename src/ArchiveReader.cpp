@@ -60,6 +60,19 @@ void CopyNullPackets(unsigned char* buffer, int64_t offset, int64_t length)
     length -= part;
   }
 }
+
+// a slow open logged with its parts: the provider's playlist or its first segment
+void LogSlowOpen(const char* what, std::chrono::steady_clock::time_point begin,
+                 std::chrono::steady_clock::time_point fetched)
+{
+  using std::chrono::milliseconds;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - begin < std::chrono::seconds(1))
+    return;
+  kodi::Log(ADDON_LOG_WARNING, "ArchiveReader - slow %s: playlist %lld ms, first segment %lld ms", what,
+            static_cast<long long>(std::chrono::duration_cast<milliseconds>(fetched - begin).count()),
+            static_cast<long long>(std::chrono::duration_cast<milliseconds>(now - fetched).count()));
+}
 } // namespace
 
 ArchiveReader::~ArchiveReader()
@@ -72,9 +85,13 @@ bool ArchiveReader::Open(const std::string& liveUrl, time_t from)
   Close();
   m_liveUrl = liveUrl;
   m_stop = false;
+  const auto begin = std::chrono::steady_clock::now();
   std::vector<Segment> found;
-  if (!FetchPlaylist(from, std::min<time_t>(PLAYLIST_SPAN, std::time(nullptr) - from), found) ||
-      !Start(liveUrl, found, false))
+  const bool fetched = FetchPlaylist(from, std::min<time_t>(PLAYLIST_SPAN, std::time(nullptr) - from), found);
+  const auto playlistDone = std::chrono::steady_clock::now();
+  const bool started = fetched && Start(liveUrl, found, false);
+  LogSlowOpen("archive", begin, playlistDone);
+  if (!started)
   {
     kodi::Log(ADDON_LOG_ERROR, "ArchiveReader - no archive from %lld", static_cast<long long>(from));
     return false;
@@ -88,12 +105,15 @@ bool ArchiveReader::OpenLive(const std::string& liveUrl, int delaySeconds)
   m_liveUrl = liveUrl;
   m_stop = false;
   const time_t now = std::time(nullptr);
+  const auto begin = std::chrono::steady_clock::now();
   std::vector<Segment> found;
   if (!FetchPlaylist(now - LIVE_LOOKBACK, LIVE_LOOKBACK, found))
   {
+    LogSlowOpen("live", begin, std::chrono::steady_clock::now());
     kodi::Log(ADDON_LOG_ERROR, "ArchiveReader - no live archive");
     return false;
   }
+  const auto playlistDone = std::chrono::steady_clock::now();
   // the newest segment starting early enough, so the next ones arrive before they are needed
   size_t chosen = 0;
   for (size_t index = 0; index < found.size(); ++index)
@@ -102,7 +122,9 @@ bool ArchiveReader::OpenLive(const std::string& liveUrl, int delaySeconds)
       chosen = index;
   }
   found.erase(found.begin(), found.begin() + static_cast<long>(chosen));
-  return Start(liveUrl, found, true);
+  const bool started = Start(liveUrl, found, true);
+  LogSlowOpen("live", begin, playlistDone);
+  return started;
 }
 
 bool ArchiveReader::FetchPlaylist(time_t from, time_t span, std::vector<Segment>& found)
