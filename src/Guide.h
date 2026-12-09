@@ -3,7 +3,8 @@
  *  A guide is large (epg.ovh/plar: 139 MB of XML for 790 channels) and a list uses a tenth of it:
  *  the file is unpacked and scanned piece by piece, and only the programmes of the list's channels
  *  are parsed. The download is kept in addon_data as it came (gzip), so the guide is there at once
- *  after a start and without network.
+ *  after a start and without network. Each read of the whole file also writes the list's copy
+ *  (.small: the list's channels only, every day and detail); a start reads that a few times faster.
  */
 
 #pragma once

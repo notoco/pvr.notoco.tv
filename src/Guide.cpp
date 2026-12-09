@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <malloc.h>
@@ -37,6 +38,99 @@ std::string CacheFile(const std::string& url)
   char name[32];
   std::snprintf(name, sizeof(name), "guide-%08x.cache", hash);
   return std::string(CACHE_FOLDER) + name;
+}
+
+// the list's copy of a guide copy: only the elements of the list's channels, every day and detail
+std::string CompactFile(const std::string& cache)
+{
+  return cache.substr(0, cache.rfind('.')) + ".small";
+}
+
+// what a list's copy was made from: the guide copy (size, time) and the channels' guide names
+std::string CompactKey(const kodi::vfs::FileStatus& status, const std::vector<Channel>& channels)
+{
+  uint32_t hash = 2166136261u;
+  for (const Channel& channel : channels)
+  {
+    for (const std::string* text : {&channel.tvgId, &channel.tvgName, &channel.name})
+    {
+      for (const char character : *text + '\n')
+      {
+        hash ^= static_cast<unsigned char>(character);
+        hash *= 16777619u;
+      }
+    }
+  }
+  char key[80];
+  std::snprintf(key, sizeof(key), "<!--notoco 1 %lld %lld %08x-->\n", static_cast<long long>(status.GetSize()),
+                static_cast<long long>(status.GetModificationTime()), hash);
+  return key;
+}
+
+// gzip packed as the text comes (a fast level: the copy is small and written twice a day)
+class GzipWriter
+{
+public:
+  GzipWriter() { m_ok = deflateInit2(&m_stream, 1, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK; }
+  ~GzipWriter()
+  {
+    if (m_ok)
+      deflateEnd(&m_stream);
+  }
+  GzipWriter(const GzipWriter&) = delete;
+  GzipWriter& operator=(const GzipWriter&) = delete;
+
+  void Write(const char* text, size_t length) { Deflate(text, length, Z_NO_FLUSH); }
+  void Write(const std::string& text) { Write(text.data(), text.size()); }
+  // the packed bytes; false when packing failed
+  bool Finish(std::vector<unsigned char>& packed)
+  {
+    Deflate(nullptr, 0, Z_FINISH);
+    packed.swap(m_packed);
+    return m_ok;
+  }
+
+private:
+  void Deflate(const char* text, size_t length, int flush)
+  {
+    if (!m_ok)
+      return;
+    m_stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(text));
+    m_stream.avail_in = static_cast<uInt>(length);
+    unsigned char chunk[16384];
+    do
+    {
+      m_stream.next_out = chunk;
+      m_stream.avail_out = sizeof(chunk);
+      if (deflate(&m_stream, flush) == Z_STREAM_ERROR)
+      {
+        m_ok = false;
+        return;
+      }
+      m_packed.insert(m_packed.end(), chunk, chunk + sizeof(chunk) - m_stream.avail_out);
+    } while (m_stream.avail_out == 0);
+  }
+
+  z_stream m_stream{};
+  bool m_ok = false;
+  std::vector<unsigned char> m_packed;
+};
+
+// the first bytes of a gzip file unpacked (the key line of a list's copy)
+std::string LeadingText(const std::vector<unsigned char>& data, size_t length)
+{
+  std::string text(length, '\0');
+  z_stream stream{};
+  if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK)
+    return {};
+  stream.next_in = const_cast<unsigned char*>(data.data());
+  stream.avail_in = static_cast<uInt>(data.size());
+  stream.next_out = reinterpret_cast<Bytef*>(&text[0]);
+  stream.avail_out = static_cast<uInt>(length);
+  inflate(&stream, Z_NO_FLUSH);
+  text.resize(length - stream.avail_out);
+  inflateEnd(&stream);
+  return text;
 }
 
 // XMLTV time: 20261127180000 +0100
@@ -182,6 +276,9 @@ public:
 
   std::map<int, std::vector<Programme>>& Programmes() { return m_programmes; }
 
+  // the elements of the list's channels are also written there (every day and detail)
+  void CopyTo(GzipWriter* copy) { m_copy = copy; }
+
 private:
   void Scan()
   {
@@ -252,6 +349,15 @@ private:
         return;
     }
     m_guideChannels[id] = found->second;
+    Copy(begin, end);
+  }
+
+  void Copy(size_t begin, size_t end)
+  {
+    if (!m_copy)
+      return;
+    m_copy->Write(m_text.data() + begin, end - begin);
+    m_copy->Write("\n", 1);
   }
 
   // an attribute's value from the start tag, as written (empty when missing)
@@ -282,8 +388,12 @@ private:
     if (raw.empty())
       return;
     // an id with an XML entity (&amp;) is compared after parsing
-    if (raw.find('&') == std::string::npos && !m_guideChannels.count(raw))
+    if (raw.find('&') == std::string::npos
+            ? !m_guideChannels.count(raw)
+            : !Parse(begin, end) ||
+                  !m_guideChannels.count(m_document.child("programme").attribute("channel").as_string()))
       return;
+    Copy(begin, end);
     // outside the days Kodi shows: not parsed, not kept
     if (m_from && ParseTime(RawAttribute("stop", begin, tagEnd).c_str()) <= m_from)
       return;
@@ -340,6 +450,7 @@ private:
   time_t m_from;
   time_t m_to;
   int m_details;
+  GzipWriter* m_copy = nullptr;
   pugi::xml_document m_document;
   std::string m_text;
   size_t m_offset = 0;
@@ -379,11 +490,30 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
   const std::string cache = CacheFile(url);
   kodi::vfs::DeleteFile(OLD_CACHE_FILE);
 
+  const auto began = std::chrono::steady_clock::now();
+  const std::string compactFile = CompactFile(cache);
+  // the list's copy when it was made from the guide copy for these channels, else the guide copy
+  bool compact = false;
+  const auto readCopy = [&](std::vector<unsigned char>& data)
+  {
+    kodi::vfs::FileStatus cacheStatus;
+    compact = false;
+    if (kodi::vfs::StatFile(cache, cacheStatus) && Download(compactFile, data, stop) && !data.empty())
+    {
+      const std::string key = CompactKey(cacheStatus, channels);
+      compact = LeadingText(data, key.size()) == key;
+      if (compact)
+        return true;
+    }
+    data.clear();
+    return Download(cache, data, stop) && !data.empty();
+  };
+
   std::vector<unsigned char> data;
   kodi::vfs::FileStatus status;
   const bool fresh =
       kodi::vfs::StatFile(cache, status) && std::time(nullptr) - status.GetModificationTime() < m_cacheHours * 3600;
-  const bool fromCache = source != Source::DOWNLOAD && fresh && Download(cache, data, stop) && !data.empty();
+  const bool fromCache = source != Source::DOWNLOAD && fresh && readCopy(data);
   if (!fromCache && source == Source::CACHE_ONLY)
     return false;
   if (!fromCache)
@@ -404,7 +534,7 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     {
       kodi::Log(ADDON_LOG_WARNING, "Guide - %s not read, using the last copy", RedactUrl(url).c_str());
       data.clear();
-      Download(cache, data, stop);
+      readCopy(data);
     }
   }
 
@@ -426,12 +556,48 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     kodi::Log(ADDON_LOG_WARNING, "Guide - the clock is not set yet, every day kept");
 
   std::map<int, std::vector<Programme>> programmes;
+  bool scanned = false;
+  if (compact)
   {
     XmltvScanner scanner(channels, from, to, m_details);
-    if (!Scan(data, scanner) && scanner.Programmes().empty())
+    scanned = Scan(data, scanner) && !scanner.Programmes().empty();
+    if (scanned)
+      programmes = std::move(scanner.Programmes());
+    else
+    {
+      // a broken list's copy: the guide copy
+      compact = false;
+      data.clear();
+      Download(cache, data, stop);
+    }
+  }
+  if (!scanned)
+  {
+    // the whole guide: the list's copy is written from it on the way
+    kodi::vfs::FileStatus cacheStatus;
+    const bool copying = kodi::vfs::StatFile(cache, cacheStatus);
+    GzipWriter copy;
+    XmltvScanner scanner(channels, from, to, m_details);
+    if (copying)
+    {
+      copy.Write(CompactKey(cacheStatus, channels));
+      copy.Write("<tv>\n");
+      scanner.CopyTo(&copy);
+    }
+    const bool complete = Scan(data, scanner);
+    if (!complete && scanner.Programmes().empty())
     {
       kodi::Log(ADDON_LOG_ERROR, "Guide - no guide");
       return false;
+    }
+    std::vector<unsigned char>().swap(data);
+    std::vector<unsigned char> packed;
+    copy.Write("</tv>\n");
+    if (copying && complete && copy.Finish(packed))
+    {
+      kodi::vfs::CFile file;
+      if (file.OpenFileForWrite(compactFile, true))
+        file.Write(packed.data(), packed.size());
     }
     programmes = std::move(scanner.Programmes());
   }
@@ -478,8 +644,12 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     m_stats.loadedAt = std::time(nullptr);
     m_stats.fileTime = kodi::vfs::StatFile(cache, status) ? status.GetModificationTime() : 0;
   }
-  kodi::Log(ADDON_LOG_INFO, "Guide - %zu of %zu channels have a guide, %zu programmes (days %d/%d), %zu changed",
-            withGuide, channels.size(), programmeCount, m_pastDays.load(), m_futureDays.load(), changed.size());
+  const long long took =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+  kodi::Log(ADDON_LOG_INFO,
+            "Guide - %zu of %zu channels have a guide, %zu programmes (days %d/%d), %zu changed, %lld ms%s", withGuide,
+            channels.size(), programmeCount, m_pastDays.load(), m_futureDays.load(), changed.size(), took,
+            compact ? " (the list's copy)" : "");
   // the unpacked text and the old guide were freed: give the memory back to the system
   malloc_trim(0);
   return true;
