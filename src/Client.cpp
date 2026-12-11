@@ -617,6 +617,7 @@ void Client::Refresh()
       fromCopy = true; // the clock is set now: the guide's days again
 
     bool channelsChanged = filterChanged && ApplyChannelFilter();
+    PublishArchiveDays();
     const bool playlistTime = now >= lastPlaylist + std::chrono::hours(m_playlistHours);
     if ((playlistTime || playlistDue) && (!m_streamOpen || !IsRemote(playlistPath)))
     {
@@ -629,6 +630,7 @@ void Client::Refresh()
       bool loaded = false;
       if (ReloadPlaylist(loaded))
         channelsChanged = true;
+      PublishArchiveDays();
       if (playlistNotify)
       {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -706,6 +708,21 @@ void Client::Refresh()
         lock, wake,
         [this, trimWaiting] { return m_stop.load() || m_windowChanged || m_wake || (m_trimPending && !trimWaiting); });
   }
+}
+
+void Client::PublishArchiveDays()
+{
+  int days = 0;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const Channel& channel : m_allChannels)
+      days = std::max(days, channel.archiveDays);
+  }
+  if (days == m_archiveDaysPublished)
+    return;
+  m_archiveDaysPublished = days;
+  if (kodi::addon::GetSettingInt("archiveDays", 0) != days)
+    kodi::addon::SetSettingInt("archiveDays", days);
 }
 
 bool Client::ReloadPlaylist(bool& loaded)

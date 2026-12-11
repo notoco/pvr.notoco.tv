@@ -131,6 +131,9 @@ private:
   // the channel list again (not while a stream plays: the list may be the provider's); true when the
   // shown channels changed, loaded: the list was read
   bool ReloadPlaylist(bool& loaded);
+  // the longest archive of the list in the hidden "archiveDays" setting: the service sets Kodi's
+  // guide past days to it (the guideArchiveDays setting); written when it changes
+  void PublishArchiveDays();
   // the groups of the shown channels (all: of the whole list) in their first order
   std::vector<std::string> GroupNames(bool all = false);
   // for service.py (resuming a programme): the archive programme just opened, removed for live TV
@@ -172,8 +175,9 @@ private:
     int segmentMs = 0;
   };
   std::deque<SlowOpen> m_slowOpens;
-  std::string m_playing;     // the channel playing, for the status (m_mutex)
-  bool m_guideReady = false; // the guide copy was read at the start
+  int m_archiveDaysPublished = -1; // the refresh thread only
+  std::string m_playing;           // the channel playing, for the status (m_mutex)
+  bool m_guideReady = false;       // the guide copy was read at the start
   std::atomic<bool> m_streamOpen{false};
   // a stream closed at m_closedAt: Kodi's freed memory is given back to the system TRIM_AFTER_SECONDS later
   bool m_trimPending = false;

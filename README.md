@@ -61,6 +61,7 @@ Kodi reads that capability once). Options marked *advanced* show at Kodi's Advan
 | Programme guide (XMLTV) URL | Address or path, plain or .gz; `https://epg.ovh/plar.gz` has 8 days back for the archive |
 | Refresh the guide every *(advanced)* | 1–24 h (12); Kodi gets only the channels that changed |
 | Guide details *(advanced)* | All / without the cast / titles only (less memory) |
+| Guide past days as the archive | Sets Kodi's guide past days to the longest archive of the list, so every archived programme can be chosen in the guide |
 
 **Playback**
 
