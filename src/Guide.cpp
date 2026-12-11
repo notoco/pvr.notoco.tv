@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <malloc.h>
+#include <utime.h>
 
 #include <kodi/Filesystem.h>
 #include <kodi/General.h>
@@ -511,8 +512,11 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
 
   std::vector<unsigned char> data;
   kodi::vfs::FileStatus status;
+  // a start takes a copy of any age (the old days are dropped below, the download comes right
+  // after it and updates only the changed channels); a reread takes only a recent one
   const bool fresh =
-      kodi::vfs::StatFile(cache, status) && std::time(nullptr) - status.GetModificationTime() < m_cacheHours * 3600;
+      kodi::vfs::StatFile(cache, status) &&
+      (source == Source::CACHE_ONLY || std::time(nullptr) - status.GetModificationTime() < m_cacheHours * 3600);
   const bool fromCache = source != Source::DOWNLOAD && fresh && readCopy(data);
   if (!fromCache && source == Source::CACHE_ONLY)
     return false;
@@ -521,7 +525,8 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     data.clear();
     if (!url.empty() && Download(url, data, stop) && !data.empty())
     {
-      // the same file again (the guide changes once a day): the card is not written
+      // the same file again (the guide changes once a day): the card is not written, only the
+      // copy's time is set (the age of the copy decides the next download after a start)
       std::vector<unsigned char> cached;
       if (!Download(cache, cached, stop) || cached != data)
       {
@@ -529,6 +534,8 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
         if (file.OpenFileForWrite(cache, true))
           file.Write(data.data(), data.size());
       }
+      else
+        utime(kodi::vfs::TranslateSpecialProtocol(cache).c_str(), nullptr);
     }
     else
     {
@@ -608,8 +615,19 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
 
   const size_t withGuide = programmes.size();
   size_t programmeCount = 0;
+  size_t bytes = 0;
   for (const auto& channel : programmes)
+  {
     programmeCount += channel.second.size();
+    bytes += channel.second.capacity() * sizeof(Programme);
+    for (const Programme& programme : channel.second)
+    {
+      // the texts longer than the string's own room (15 characters) are allocated
+      for (const std::string* text : {&programme.title, &programme.episodeName, &programme.plot, &programme.genre,
+                                      &programme.icon, &programme.cast, &programme.director})
+        bytes += text->capacity() > 15 ? text->capacity() + 1 : 0;
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Only the time both loads cover is compared: Kodi's days move on between loads and every
@@ -640,6 +658,7 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
     m_loadedTo = to;
     m_stats.channels = withGuide;
     m_stats.programmes = programmeCount;
+    m_stats.bytes = bytes;
     m_stats.changed = changed.size();
     m_stats.loadedAt = std::time(nullptr);
     m_stats.fileTime = kodi::vfs::StatFile(cache, status) ? status.GetModificationTime() : 0;

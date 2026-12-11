@@ -127,6 +127,17 @@ bool ArchiveReader::OpenLive(const std::string& liveUrl, int delaySeconds)
   return started;
 }
 
+size_t ArchiveReader::BufferBytes()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  size_t bytes = 0;
+  for (const auto& entry : m_cache)
+    bytes += entry.second.data.capacity();
+  for (const std::vector<unsigned char>& buffer : m_spare)
+    bytes += buffer.capacity();
+  return bytes;
+}
+
 bool ArchiveReader::FetchPlaylist(time_t from, time_t span, std::vector<Segment>& found)
 {
   if (span < 2)

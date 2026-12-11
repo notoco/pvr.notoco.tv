@@ -437,6 +437,9 @@ void Client::ShowStatus()
   const long long rss = ProcessMegabytes("VmRSS");
   if (rss > 0)
     text += Format(30142, rss, ProcessMegabytes("RssAnon")) + "\n";
+  text +=
+      Format(30153, guide.bytes / 1048576.0, (m_archiveReader.BufferBytes() + m_liveReader.BufferBytes()) / 1048576.0) +
+      "\n";
   text += "\n" + Text(30143) + "\n";
   if (slow.empty())
     text += Text(30140) + "\n";

@@ -66,6 +66,8 @@ public:
   bool GetStatus(Status& status);
   // segments downloaded ahead of the read position (more: steadier on a weak line, about 5 MB each)
   void SetPrefetch(size_t segments) { m_prefetch = std::max<size_t>(1, segments); }
+  // the memory of the downloaded segments and of the buffers kept for reuse
+  size_t BufferBytes();
   // the last open: milliseconds of the playlist and of the first segment
   int OpenPlaylistMs() const { return m_openPlaylistMs; }
   int OpenSegmentMs() const { return m_openSegmentMs; }

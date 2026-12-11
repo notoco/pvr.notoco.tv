@@ -40,6 +40,12 @@ public:
   bool GetTimes(time_t& start, int64_t& endMicroseconds);
   // a pause keeps downloading up to this many bytes, the oldest data goes first
   void SetBufferLimit(size_t bytes) { m_maxBuffered = bytes; }
+  // the downloaded bytes waiting for Kodi
+  size_t BufferBytes()
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_buffered;
+  }
 
 private:
   // the download thread: the live playlist and its new segments

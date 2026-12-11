@@ -58,8 +58,8 @@ class Guide
 public:
   // the guide matched to the channels; changed: the channels whose programmes differ from the
   // last load (only they need Kodi's update)
-  //   CACHE_ONLY: only a copy younger than GUIDE_CACHE_HOURS (no network: the add-on's start)
-  //   CACHE_FIRST: that copy, else a download (a changed channel list)
+  //   CACHE_ONLY: the copy of any age, no network (the add-on's start; an old copy is downloaded again right after)
+  //   CACHE_FIRST: a copy younger than the refresh time, else a download (a changed channel list)
   //   DOWNLOAD: a download, the last copy when it fails (every GUIDE_REFRESH_HOURS)
   enum class Source
   {
@@ -74,7 +74,7 @@ public:
   bool Find(int channelUid, time_t start, Programme& programme);
 
   // Details: 0 all, 1 without the cast and director (the most memory), 2 titles only
-  // cacheHours: a guide copy younger than this is used at a start (the refresh time)
+  // cacheHours: a guide copy younger than this is reread without a download (the refresh time)
   void SetOptions(int cacheHours, int details)
   {
     m_cacheHours = std::max(1, cacheHours);
@@ -86,6 +86,7 @@ public:
     size_t channels = 0; // with a guide
     size_t programmes = 0;
     size_t changed = 0;  // in the last load
+    size_t bytes = 0;    // the programmes in memory (about)
     time_t loadedAt = 0; // the last load
     time_t fileTime = 0; // the guide copy's download
   };
