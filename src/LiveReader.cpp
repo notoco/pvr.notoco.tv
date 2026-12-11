@@ -17,7 +17,8 @@ constexpr int OPEN_TIMEOUT_MS = 15000;
 constexpr int READ_TIMEOUT_MS = 20000;
 constexpr double BURST_SECONDS = 10.0;
 constexpr int PACE_WAIT_MS = 20;
-constexpr int PLAYLIST_FAILURES = 10;
+constexpr int PLAYLIST_FAILURES = 10;     // while playing: a short provider hiccup is ridden out
+constexpr int OPEN_PLAYLIST_FAILURES = 3; // before the first data: an empty or broken list closes at once
 } // namespace
 
 LiveReader::~LiveReader()
@@ -126,6 +127,7 @@ void LiveReader::Run()
 {
   int64_t nextSequence = -1;
   int failures = 0;
+  bool started = false;
 
   while (!m_stop)
   {
@@ -139,7 +141,7 @@ void LiveReader::Run()
     if (!downloaded ||
         !ParsePlaylist(m_playlistUrl, std::string(content.begin(), content.end()), segments, targetDuration))
     {
-      if (++failures >= PLAYLIST_FAILURES)
+      if (++failures >= (started ? PLAYLIST_FAILURES : OPEN_PLAYLIST_FAILURES))
       {
         m_failed = true;
         m_condition.notify_all();
@@ -164,6 +166,7 @@ void LiveReader::Run()
       if (!FetchSegment(segment.url, segment.duration, segment.start))
         break;
       nextSequence = segment.sequence + 1;
+      started = true;
     }
 
     SleepFor(static_cast<int>(targetDuration * 500));
