@@ -1,5 +1,6 @@
 #include "Recorder.h"
 
+#include "Remux.h"
 #include "Utils.h"
 
 #include <algorithm>
@@ -7,9 +8,7 @@
 #include <cstring>
 #include <sstream>
 
-#include <spawn.h>
 #include <sys/statvfs.h>
-#include <sys/wait.h>
 
 #include <kodi/Filesystem.h>
 #include <kodi/General.h>
@@ -23,8 +22,6 @@ constexpr time_t ARCHIVE_DELAY = 60;      // seconds after the end before the ar
 constexpr int RESUME_AFTER_PLAYBACK = 30; // seconds without playback before downloads resume
 constexpr int SEGMENT_ATTEMPTS = 3;
 const char* const STATE_FILE = "special://profile/addon_data/pvr.notoco.tv/recorder.xml";
-// FFmpeg Tools from the CoreELEC repository: recordings become .mp4 (no re-encoding)
-const char* const FFMPEG = "special://home/addons/tools.ffmpeg-tools/bin/ffmpeg";
 
 // Free bytes of a local folder, -1 when unknown (a network path)
 int64_t FreeSpace(const std::string& folder)
@@ -38,11 +35,10 @@ int64_t FreeSpace(const std::string& folder)
 constexpr int CLEANUP_MINUTES = 60; // old recordings are looked for this often
 
 // The .ts recording as .mp4 with the same streams; the path of the result, or the .ts on failure.
-// Local folders only (FFmpeg does not read Kodi's smb:// or nfs:// paths).
+// Local folders only (the files are opened directly, not through Kodi's smb:// or nfs://).
 std::string ToMp4(const std::string& ts, int64_t reserve)
 {
-  const std::string ffmpeg = kodi::vfs::TranslateSpecialProtocol(FFMPEG);
-  if (ts.empty() || ts[0] != '/' || !kodi::vfs::FileExists(ffmpeg))
+  if (ts.empty() || ts[0] != '/')
     return ts;
   const std::string mp4 = ts.substr(0, ts.size() - 3) + ".mp4";
   kodi::vfs::FileStatus tsStatus;
@@ -53,17 +49,9 @@ std::string ToMp4(const std::string& ts, int64_t reserve)
     kodi::Log(ADDON_LOG_WARNING, "Recorder - no space for the .mp4 of %s, the .ts stays", ts.c_str());
     return ts;
   }
-  // clang-format off
-  const char* const arguments[] = {ffmpeg.c_str(), "-nostdin", "-v", "error", "-y", "-i", ts.c_str(),
-                                   "-map", "0", "-c", "copy", "-movflags", "+faststart", mp4.c_str(), nullptr};
-  // clang-format on
-  pid_t process;
-  int status = -1;
-  if (posix_spawn(&process, ffmpeg.c_str(), nullptr, nullptr, const_cast<char* const*>(arguments), environ) != 0 ||
-      waitpid(process, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+  if (!RemuxToMp4(ts, mp4))
   {
-    kodi::Log(ADDON_LOG_ERROR, "Recorder - FFmpeg failed on %s, the .ts stays", ts.c_str());
-    kodi::vfs::DeleteFile(mp4);
+    kodi::Log(ADDON_LOG_ERROR, "Recorder - no .mp4 of %s, the .ts stays", ts.c_str());
     return ts;
   }
   kodi::vfs::DeleteFile(ts);

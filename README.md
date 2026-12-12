@@ -4,7 +4,8 @@ Kodi TV client for an IPTV list served by Flussonic (channels `.../mono.m3u8` wi
 It reads the streams itself, without an inputstream add-on, so a channel starts in about half a
 second, and it keeps to one connection to the provider at a time.
 
-CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng (32-bit).
+CoreELEC (Kodi 22, and Kodi 21 Omega on Amlogic-ne 64-bit and Amlogic-ng 32-bit) and Android
+(Kodi 22, arm64 and 32-bit arm).
 
 ## Features
 
@@ -13,10 +14,12 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
 - **Archive**: guide programmes from the past play as one seekable file. Optionally a programme
   watched in part asks whether to play on from where it stopped.
 - **Keys** in live TV and the archive (|<< and >>| on the remote, Prev/Next track on a keyboard):
-  - live TV: |<< plays the running programme from its start, >>| goes back to the broadcast;
+  - live TV: |<< plays the running programme from its start (also Kodi's own |<< of the OSD or a
+    touch screen), >>| goes back to the broadcast;
   - archive: the previous or next programme of the channel.
 - **Recordings from the archive**: "Record" asks when to download the programme (now, right after
-  it ends, or at a chosen time). FFmpeg Tools turns it into an .mp4. The recording carries its
+  it ends, or at a chosen time). The FFmpeg inside Kodi turns it into an .mp4 (no re-encoding, no
+  extra add-on). The recording carries its
   episode, genre and poster. The add-on checks the free space first.
 - **Backup server**: after three failed or slow requests the add-on switches to a second host, then
   goes back.
@@ -37,7 +40,7 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
 3. Add-ons → Install from zip file → that source → `repository.notoco.univ.zip`.
 4. Install from repository → Notoco Univ Repo → PVR clients → Notoco TV.
 
-Kodi installs FFmpeg Tools from the CoreELEC repository together with the add-on.
+Kodi picks the build for its platform (CoreELEC or Android) from the repository.
 
 ## Settings
 
@@ -109,7 +112,13 @@ The buttons send `NotifyAll(pvr.notoco.tv,<action>)`; `service.py` writes `<acti
   slot, so Kodi's byte seeks map to time, and one thread downloads the segments around the read
   position. Near the broadcast the data goes out at the playback rate.
 - **LiveReader**: the plain live list, for a channel without an archive.
-- **Recorder**: timers and recordings from the archive, .mp4 by FFmpeg Tools.
+- **Recorder**: timers and recordings from the archive.
+- **Remux**: the .ts of a recording as .mp4 with the FFmpeg inside Kodi. The add-on has only
+  FFmpeg's headers (`depends/common/ffmpeg`: 9.0.2 for Kodi 22, 6.0.1 for Kodi 21, the versions of
+  Kodi's own depends) and looks the functions up in the running Kodi (`libavformat.so.<major>` on
+  Linux, `libkodi.so` on Android). Kodi builds FFmpeg with few writers (CoreELEC has no `mp4`), so
+  the first of `mp4`, `ipod`, `mov` that keeps the most streams writes it, with the `isom` brand.
+  The add-on opens the files itself. A different FFmpeg version or a missing function: the .ts stays.
 - **Guide**, **Playlist**: XMLTV and M3U parsers.
 - **service.py**: writes a keymap for the |<< and >>| keys and handles them (Kodi reads keymaps
   only from its own folders). It also keeps the watched positions of archive programmes
@@ -119,7 +128,10 @@ The buttons send `NotifyAll(pvr.notoco.tv,<action>)`; `service.py` writes `<acti
 
 Needs a Kodi source tree (`xbmc`, branch `Piers` for Kodi 22, `Omega` for Kodi 21) and a cross
 compiler: `aarch64-linux-gnu` (`build/aarch64-toolchain.cmake`) or, for Amlogic-ng,
-`arm-linux-gnueabihf` (`build/arm-ng-toolchain.cmake`). The PVR API version comes from Kodi's headers.
+`arm-linux-gnueabihf` (`build/arm-ng-toolchain.cmake`). Android: the NDK (`ANDROID_NDK` in the environment) with
+`build/android-arm64-toolchain.cmake` (or `build/android-armv7-toolchain.cmake` for 32-bit Kodi) and
+`-DCORE_SYSTEM_NAME=android`. The PVR API version
+comes from Kodi's headers.
 `CMakeLists.txt` handles the Kodi 21 differences.
 
 1. Add-on definition in Kodi's tree:
@@ -148,14 +160,19 @@ version (dirs with minversion/maxversion in `repository.notoco.univ`):
 | `kodi22/pvr.notoco.tv` | 22 (21.90.x), PVR API 9 | aarch64 | `x.y.z` |
 | `kodi21/ne/pvr.notoco.tv` | 21 Omega, PVR API 8 | Amlogic-ne, aarch64 | `x.y.z` |
 | `kodi21/ng/pvr.notoco.tv` | 21 Omega, PVR API 8 | Amlogic-ng, 32-bit arm | `x.y.z~ng` |
+| `kodi22/android/pvr.notoco.tv` | 22 (21.90.x), PVR API 9 | Android arm64 | `x.y.z~android` |
+| `kodi22/android32/pvr.notoco.tv` | 22 (21.90.x), PVR API 9 | Android 32-bit arm | `x.y.z~armv7` |
 
 Copy `install-notoco/pvr.notoco.tv` (addon.xml, icon, resources, service.py,
-`pvr.notoco.tv.so.<version>`) to its folder (for ng, add `~ng` to the add-on version) and rebuild
-the repository indexes and zips.
+`pvr.notoco.tv.so.<version>`) to its folder (for ng, add `~ng` to the add-on version, for Android
+`~android` and `~armv7`: the suffix gives each zip its own name) and rebuild the repository indexes and zips.
 
-The add-on is limited to CoreELEC in two ways:
+On Linux the add-on is limited to CoreELEC in two ways:
 - it imports `service.coreelec.settings`, which exists nowhere else;
 - the 64-bit builds have `<platform>linux-aarch64</platform>`.
+
+The Android builds have `<platform>android-aarch64</platform>` or `android-armv7` (32-bit Kodi, also
+on many Android TV boxes), so only Android sees them, each its own.
 
 Kodi on Amlogic-ng (armv8-a in 32-bit mode) has no `linux-armv7` platform tag, only `linux`. So
 the ng build is also visible on a Kodi 21 Amlogic-ne box, but `~ng` makes its version lower, and ne

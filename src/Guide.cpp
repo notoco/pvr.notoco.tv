@@ -8,7 +8,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <malloc.h>
 #include <utime.h>
 
 #include <kodi/Filesystem.h>
@@ -670,7 +669,7 @@ bool Guide::Load(const std::string& url, const std::vector<Channel>& channels, S
             channels.size(), programmeCount, m_pastDays.load(), m_futureDays.load(), changed.size(), took,
             compact ? " (the list's copy)" : "");
   // the unpacked text and the old guide were freed: give the memory back to the system
-  malloc_trim(0);
+  ReleaseMemory();
   return true;
 }
 

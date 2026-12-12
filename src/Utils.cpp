@@ -1,5 +1,6 @@
 #include "Utils.h"
 
+#include <malloc.h>
 #include <cstdio>
 #include <mutex>
 #include <sstream>
@@ -9,6 +10,17 @@
 
 namespace notoco
 {
+
+void ReleaseMemory()
+{
+#if defined(__ANDROID__)
+#if __ANDROID_API__ >= 28
+  mallopt(M_PURGE, 0); // older Android: Scudo/jemalloc return the memory on their own
+#endif
+#else
+  malloc_trim(0);
+#endif
+}
 
 namespace
 {

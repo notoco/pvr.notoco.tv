@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <malloc.h>
 #include <cstring>
 #include <kodi/gui/dialogs/Numeric.h>
 #include <kodi/gui/dialogs/OK.h>
@@ -698,7 +697,7 @@ void Client::Refresh()
       {
         m_trimPending = false;
         lock.unlock();
-        malloc_trim(0);
+        ReleaseMemory();
         continue;
       }
       wake = std::min(wake, trimAt);

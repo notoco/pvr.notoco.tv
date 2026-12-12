@@ -1,0 +1,7 @@
+# Android arm64 (Kodi 22): ANDROID_NDK = the NDK folder (r27c used)
+set(CPU arm64-v8a)
+set(ANDROID_ABI arm64-v8a)
+set(ANDROID_PLATFORM android-28)
+set(ANDROID_STL c++_static)
+include($ENV{ANDROID_NDK}/build/cmake/android.toolchain.cmake)
+list(APPEND CMAKE_FIND_ROOT_PATH ${ADDON_DEPENDS_PATH})

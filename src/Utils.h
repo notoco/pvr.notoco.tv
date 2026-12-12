@@ -24,6 +24,9 @@ struct Segment
   time_t start = 0; // UTC from a Flussonic DVR name (dvr-2026/11/25/16/38/13-06000.ts), 0 if unknown
 };
 
+// freed heap memory given back to the system (glibc keeps it in its arenas)
+void ReleaseMemory();
+
 // The URL without its query (the provider token never goes to the log)
 std::string RedactUrl(const std::string& url);
 
