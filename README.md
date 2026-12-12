@@ -22,7 +22,8 @@ CoreELEC only: Kodi 22, and Kodi 21 Omega on Amlogic-ne (64-bit) and Amlogic-ng 
   goes back.
 - **Guide**: genre colours from the XMLTV categories. The XMLTV file is unpacked and scanned piece
   by piece and only the list's channels are parsed (epg.ovh/plar.gz, 10 days: under 50 MB of memory
-  instead of 600). A copy younger than the refresh time (12 hours) is used at a start without a download.
+  instead of 600). A start reads a small copy with the list's channels only (about 0.3 s) without a
+  download; a newer file is downloaded right after when the copy is older than the refresh time.
 - **Channel list**: read again every 4 hours (when nothing plays), its groups optionally as Kodi's
   channel groups; only chosen groups can be shown.
 - **Stream information** (Kodi's player process info): server, time shift, bitrate and download speed.
