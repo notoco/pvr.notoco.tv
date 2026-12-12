@@ -5,7 +5,7 @@ It reads the streams itself, without an inputstream add-on, so a channel starts 
 second, and it keeps to one connection to the provider at a time.
 
 CoreELEC (Kodi 22, and Kodi 21 Omega on Amlogic-ne 64-bit and Amlogic-ng 32-bit) and Android
-(Kodi 22, arm64 and 32-bit arm).
+(Kodi 22 and Kodi 21, arm64 and 32-bit arm).
 
 ## Features
 
@@ -162,6 +162,8 @@ version (dirs with minversion/maxversion in `repository.notoco.univ`):
 | `kodi21/ng/pvr.notoco.tv` | 21 Omega, PVR API 8 | Amlogic-ng, 32-bit arm | `x.y.z~ng` |
 | `kodi22/android/pvr.notoco.tv` | 22 (21.90.x), PVR API 9 | Android arm64 | `x.y.z~android` |
 | `kodi22/android32/pvr.notoco.tv` | 22 (21.90.x), PVR API 9 | Android 32-bit arm | `x.y.z~armv7` |
+| `kodi21/android/pvr.notoco.tv` | 21 Omega, PVR API 8 | Android arm64 | `x.y.z~android` |
+| `kodi21/android32/pvr.notoco.tv` | 21 Omega, PVR API 8 | Android 32-bit arm | `x.y.z~armv7` |
 
 Copy `install-notoco/pvr.notoco.tv` (addon.xml, icon, resources, service.py,
 `pvr.notoco.tv.so.<version>`) to its folder (for ng, add `~ng` to the add-on version, for Android
