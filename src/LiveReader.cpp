@@ -1,6 +1,7 @@
 #include "LiveReader.h"
 
 #include "Utils.h"
+#include "Xtream.h"
 
 #include <algorithm>
 #include <cstring>
@@ -134,12 +135,15 @@ void LiveReader::Run()
     std::vector<unsigned char> content;
     std::vector<Segment> segments;
     double targetDuration = 5.0;
-    const bool downloaded = Download(m_playlistUrl, content, m_stop);
+    // Xtream sends the playlist and its segments from different hosts: resolve against the final URL
+    std::string effective;
+    const bool downloaded = XtreamActive() ? DownloadResolved(m_playlistUrl, content, m_stop, effective)
+                                           : Download(m_playlistUrl, content, m_stop);
     if (m_stop)
       return;
     ReportServer(downloaded);
-    if (!downloaded ||
-        !ParsePlaylist(m_playlistUrl, std::string(content.begin(), content.end()), segments, targetDuration))
+    if (!downloaded || !ParsePlaylist(effective.empty() ? m_playlistUrl : effective,
+                                      std::string(content.begin(), content.end()), segments, targetDuration))
     {
       if (++failures >= (started ? PLAYLIST_FAILURES : OPEN_PLAYLIST_FAILURES))
       {

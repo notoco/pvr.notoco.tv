@@ -1,6 +1,7 @@
 #include "Playlist.h"
 
 #include "Utils.h"
+#include "Xtream.h"
 
 #include <algorithm>
 #include <atomic>
@@ -77,6 +78,10 @@ int StableId(const std::string& text)
 
 bool LoadPlaylist(const std::string& path, std::vector<Channel>& channels)
 {
+  // An Xtream account reads its channels from player_api, not from the M3U text
+  if (XtreamDetect(path))
+    return XtreamLoadChannels(channels);
+
   std::vector<unsigned char> data;
   const std::atomic<bool> stop{false};
   if (!Download(path, data, stop))

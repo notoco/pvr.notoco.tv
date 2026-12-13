@@ -2,6 +2,7 @@
 
 #include "Remux.h"
 #include "Utils.h"
+#include "Xtream.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -449,6 +450,37 @@ void Recorder::Record(RecorderTimer timer)
   {
     if (!WaitForConnection())
       return;
+    if (XtreamActive())
+    {
+      // An Xtream panel builds a long playlist slowly: the range in short pieces, each resolved against
+      // its final URL (the playlist and its segments come from different hosts).
+      for (time_t piece = from; piece < to && !m_stop; piece += XTREAM_PLAYLIST_SPAN)
+      {
+        const std::string pieceUrl =
+            ArchivePlaylistUrl(liveUrl, piece, std::min<time_t>(XTREAM_PLAYLIST_SPAN, to - piece));
+        std::vector<unsigned char> playlist;
+        std::string effective;
+        std::vector<Segment> found;
+        double targetDuration = 0;
+        if (!DownloadResolved(pieceUrl, playlist, m_stop, effective) ||
+            !ParsePlaylist(effective.empty() ? pieceUrl : effective, std::string(playlist.begin(), playlist.end()),
+                           found, targetDuration))
+        {
+          segments.clear(); // a missing piece: the whole range once more
+          break;
+        }
+        for (Segment& segment : found)
+        {
+          if (segments.empty() || segment.start > segments.back().start)
+          {
+            segment.sequence = segments.empty() ? 0 : segments.back().sequence + 1;
+            segments.push_back(std::move(segment));
+          }
+        }
+      }
+      EndDownload();
+      continue;
+    }
     std::vector<unsigned char> playlist;
     Download(playlistUrl, playlist, m_stop);
     EndDownload();

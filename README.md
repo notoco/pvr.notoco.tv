@@ -1,6 +1,7 @@
 # Notoco TV (pvr.notoco.tv)
 
-Kodi TV client for an IPTV list served by Flussonic (channels `.../mono.m3u8` with a DVR archive).
+Kodi TV client for an IPTV list served by Flussonic (channels `.../mono.m3u8` with a DVR archive)
+or for an Xtream Codes account.
 It reads the streams itself, without an inputstream add-on, so a channel starts in about half a
 second, and it keeps to one connection to the provider at a time.
 
@@ -29,6 +30,14 @@ CoreELEC (Kodi 22, and Kodi 21 Omega on Amlogic-ne 64-bit and Amlogic-ng 32-bit)
   download; a newer file is downloaded right after when the copy is older than the refresh time.
 - **Channel list**: read again every 4 hours (when nothing plays), its groups optionally as Kodi's
   channel groups; only chosen groups can be shown.
+- **Xtream Codes**: a `get.php` or `player_api.php` address with `username` and `password` as the
+  list source reads the channels and groups from the panel's `player_api`, and the panel's XMLTV
+  when no guide URL is set. Live TV with time shift, the archive (`/timeshift/`, one file with HTTP
+  ranges, so a seek fetches only a little) and recordings work as with Flussonic. A big panel (tens of
+  thousands of channels) needs *Channel groups to show*: Kodi builds a guide table per channel, so
+  all channels make its first guide update take minutes; a list of over 30 groups starts unticked.
+  A seek in the archive lands up to about a minute early (FFmpeg's search in the panel's file).
+  The account's password is masked in the log.
 - **Stream information** (Kodi's player process info): server, time shift, bitrate and download speed.
 - **Settings without a restart** and a **Tools** category: refresh the list or the guide now, clear
   the resume positions, a timed connection test and an add-on status (memory, slow channel starts).
@@ -51,7 +60,7 @@ Kodi reads that capability once). Options marked *advanced* show at Kodi's Advan
 
 | Setting | What it does |
 | --- | --- |
-| Channel list source | A file (local or network path) or a typed web address of the M3U list |
+| Channel list source | A file (local or network path) or a typed web address of the M3U list, or an Xtream `get.php`/`player_api.php` address with the login |
 | Channel groups from the list | The `group-title` groups as Kodi's channel groups (off by default) |
 | Channel groups to show | A multi-select of the list's groups; fewer channels = less memory, a faster guide. Channels without a group always show |
 | Channel numbers *(advanced)* | From the list (`tvg-chno`) or 1, 2, 3… in order |
@@ -120,6 +129,9 @@ The buttons send `NotifyAll(pvr.notoco.tv,<action>)`; `service.py` writes `<acti
   the first of `mp4`, `ipod`, `mov` that keeps the most streams writes it, with the `isom` brand.
   The add-on opens the files itself. A different FFmpeg version or a missing function: the .ts stays.
 - **Guide**, **Playlist**: XMLTV and M3U parsers.
+- **Xtream**: the panel's channels and server time offset from `player_api`, the archive and
+  time-shift addresses, and **XtreamArchive**, the archive as one file read with HTTP ranges
+  (a block cache for FFmpeg's seeks, a new connection after a failed request).
 - **service.py**: writes a keymap for the |<< and >>| keys and handles them (Kodi reads keymaps
   only from its own folders). It also keeps the watched positions of archive programmes
   (`resume.json`); the add-on tells it which programme it opened (`opened.txt`).

@@ -1,7 +1,10 @@
 #include "Utils.h"
 
+#include "Xtream.h"
+
 #include <malloc.h>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <sstream>
 
@@ -45,6 +48,12 @@ bool HostPart(const std::string& url, size_t& start, size_t& length)
 
 bool SegmentTimes(const std::string& url, time_t& start, double& seconds)
 {
+  // an Xtream archive segment carries its start in the name, the duration stays from the playlist
+  if (XtreamSegmentTime(url, start))
+  {
+    seconds = 0;
+    return true;
+  }
   const size_t position = url.find("dvr-");
   if (position == std::string::npos)
     return false;
@@ -63,7 +72,22 @@ bool SegmentTimes(const std::string& url, time_t& start, double& seconds)
 
 std::string RedactUrl(const std::string& url)
 {
-  return url.substr(0, url.find('?'));
+  std::string redacted = url.substr(0, url.find('?'));
+  if (!XtreamActive())
+    return redacted;
+  // an Xtream URL has the login in its path: /live/<user>/<password>/..., /timeshift/<user>/<password>/...
+  for (const char* kind : {"/live/", "/timeshift/"})
+  {
+    const size_t start = redacted.find(kind);
+    if (start == std::string::npos)
+      continue;
+    const size_t user = start + std::strlen(kind);
+    const size_t slash = redacted.find('/', user);
+    const size_t end = slash == std::string::npos ? std::string::npos : redacted.find('/', slash + 1);
+    if (end != std::string::npos)
+      redacted.replace(user, end - user, "***/***");
+  }
+  return redacted;
 }
 
 void SetBackupServer(const std::string& hostPort)
@@ -125,6 +149,23 @@ bool Download(const std::string& url, std::vector<unsigned char>& data, const st
   return !stop && length == 0;
 }
 
+bool DownloadResolved(const std::string& url, std::vector<unsigned char>& data, const std::atomic<bool>& stop,
+                      std::string& effectiveUrl)
+{
+  effectiveUrl.clear();
+  kodi::vfs::CFile file;
+  // cURL (not OpenFile) so the URL after any redirects can be read
+  if (!file.CURLCreate(ServerUrl(url)) || !file.CURLOpen(ADDON_READ_NO_CACHE))
+    return false;
+  unsigned char chunk[READ_CHUNK];
+  ssize_t length;
+  while (!stop && (length = file.Read(chunk, sizeof(chunk))) > 0)
+    data.insert(data.end(), chunk, chunk + length);
+  effectiveUrl = file.GetPropertyValue(ADDON_FILE_PROPERTY_EFFECTIVE_URL, "");
+  file.Close();
+  return !stop && length == 0;
+}
+
 bool ParsePlaylist(const std::string& playlistUrl, const std::string& content, std::vector<Segment>& segments,
                    double& targetDuration)
 {
@@ -171,6 +212,8 @@ bool ParsePlaylist(const std::string& playlistUrl, const std::string& content, s
 
 std::string ArchivePlaylistUrl(const std::string& liveUrl, time_t from, time_t seconds)
 {
+  if (XtreamActive())
+    return XtreamArchiveUrl(liveUrl, from, seconds);
   const size_t mono = liveUrl.find("/mono.m3u8");
   if (mono == std::string::npos)
     return {};

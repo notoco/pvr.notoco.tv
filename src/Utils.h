@@ -41,6 +41,11 @@ void ReportServer(bool ok);
 // Whole body of a URL or file (on the active server); false on an error or when stop was set
 bool Download(const std::string& url, std::vector<unsigned char>& data, const std::atomic<bool>& stop);
 
+// The same, and the URL after any redirects in effectiveUrl (for a server that sends the playlist
+// from one host and its segments from another). Opened through Kodi's cURL so the final URL is known.
+bool DownloadResolved(const std::string& url, std::vector<unsigned char>& data, const std::atomic<bool>& stop,
+                      std::string& effectiveUrl);
+
 // Segments of a media playlist, relative URIs resolved against playlistUrl
 bool ParsePlaylist(const std::string& playlistUrl, const std::string& content, std::vector<Segment>& segments,
                    double& targetDuration);

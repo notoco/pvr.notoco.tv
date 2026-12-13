@@ -28,7 +28,8 @@ set(NOTOCO_SOURCES src/Addon.cpp
                    src/Playlist.cpp
                    src/Recorder.cpp
                    src/Remux.cpp
-                   src/Utils.cpp)
+                   src/Utils.cpp
+                   src/Xtream.cpp)
 
 set(NOTOCO_HEADERS src/ArchiveReader.h
                    src/Client.h
@@ -37,7 +38,8 @@ set(NOTOCO_HEADERS src/ArchiveReader.h
                    src/Playlist.h
                    src/Recorder.h
                    src/Remux.h
-                   src/Utils.h)
+                   src/Utils.h
+                   src/Xtream.h)
 
 # Kodi 21 (PVR API 8): GetChannelStreamProperties() has no PVR_SOURCE
 file(STRINGS ${KODI_INCLUDE_DIR}/versions.h PVR_API_LINE REGEX "define ADDON_INSTANCE_VERSION_PVR +\"")

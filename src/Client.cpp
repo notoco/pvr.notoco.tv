@@ -1,6 +1,7 @@
 #include "Client.h"
 
 #include "Utils.h"
+#include "Xtream.h"
 
 #include <kodi/General.h>
 
@@ -371,6 +372,9 @@ std::string Client::PlaylistPath()
 std::string Client::GuideUrl()
 {
   std::lock_guard<std::mutex> lock(m_mutex);
+  // an Xtream account without a guide URL of its own uses the panel's XMLTV
+  if (m_guideUrl.empty())
+    return XtreamGuideUrl();
   return m_guideUrl;
 }
 
@@ -546,13 +550,16 @@ void Client::ChooseGroups()
     std::lock_guard<std::mutex> lock(m_mutex);
     filter = m_groupFilter;
   }
+  // all channels shown: a short list starts with every group ticked, a long one (an Xtream panel has
+  // hundreds) with none, for the few wanted to be ticked
+  const bool allTicked = filter.empty() && groups.size() <= 30;
   std::vector<kodi::gui::dialogs::SSelectionEntry> entries;
   for (const std::string& group : groups)
   {
     kodi::gui::dialogs::SSelectionEntry entry;
     entry.id = group;
     entry.name = group;
-    entry.selected = filter.empty() || std::find(filter.begin(), filter.end(), group) != filter.end();
+    entry.selected = allTicked || std::find(filter.begin(), filter.end(), group) != filter.end();
     entries.push_back(entry);
   }
   if (!kodi::gui::dialogs::Select::ShowMultiSelect(Text(30054), entries))
@@ -1014,6 +1021,8 @@ bool Client::OpenLiveStream(const kodi::addon::PVRChannel& kodiChannel)
   m_streamOpen = true;
   m_recorder->SetPlaybackActive(true);
   WriteOpenedProgramme(channel.uid, archiveFrom);
+  m_xtreamArchive.Close();
+  m_xtreamFile = false;
   m_live = archiveFrom == 0;
   m_archive = true;
   {
@@ -1037,6 +1046,12 @@ bool Client::OpenLiveStream(const kodi::addon::PVRChannel& kodiChannel)
     m_liveReader.Close();
     kodi::Log(ADDON_LOG_INFO, "Client - archive of %s from %lld", channel.name.c_str(),
               static_cast<long long>(archiveFrom));
+    if (XtreamActive())
+    {
+      m_archiveReader.Close();
+      m_xtreamFile = m_xtreamArchive.Open(channel.url, archiveFrom);
+      return m_xtreamFile;
+    }
     const bool opened = m_archiveReader.Open(channel.url, archiveFrom);
     noteOpen();
     return opened;
@@ -1064,6 +1079,8 @@ void Client::CloseLiveStream()
 {
   m_liveReader.Close();
   m_archiveReader.Close();
+  m_xtreamArchive.Close();
+  m_xtreamFile = false;
   m_recorder->SetPlaybackActive(false);
   m_streamOpen = false;
   {
@@ -1077,16 +1094,22 @@ void Client::CloseLiveStream()
 
 int Client::ReadLiveStream(unsigned char* buffer, unsigned int size)
 {
+  if (m_xtreamFile)
+    return m_xtreamArchive.Read(buffer, size);
   return m_archive ? m_archiveReader.Read(buffer, size) : m_liveReader.Read(buffer, size);
 }
 
 int64_t Client::SeekLiveStream(int64_t position, int whence)
 {
+  if (m_xtreamFile)
+    return m_xtreamArchive.Seek(position, whence);
   return m_archive ? m_archiveReader.Seek(position, whence) : -1;
 }
 
 int64_t Client::LengthLiveStream()
 {
+  if (m_xtreamFile)
+    return m_xtreamArchive.Length();
   return m_archive ? m_archiveReader.Length() : -1;
 }
 
@@ -1132,7 +1155,9 @@ PVR_ERROR Client::GetStreamTimes(kodi::addon::PVRStreamTimes& times)
   // the real UTC time of the stream start: the OSD shows the programme actually playing
   time_t start;
   int64_t end;
-  if (!(m_archive ? m_archiveReader.GetTimes(start, end) : m_liveReader.GetTimes(start, end)))
+  if (m_xtreamFile)
+    m_xtreamArchive.GetTimes(start, end);
+  else if (!(m_archive ? m_archiveReader.GetTimes(start, end) : m_liveReader.GetTimes(start, end)))
     return PVR_ERROR_NOT_IMPLEMENTED;
   times.SetStartTime(start);
   times.SetPTSStart(0);

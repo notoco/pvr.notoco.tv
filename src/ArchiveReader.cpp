@@ -1,5 +1,7 @@
 #include "ArchiveReader.h"
 
+#include "Xtream.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -107,7 +109,11 @@ bool ArchiveReader::OpenLive(const std::string& liveUrl, int delaySeconds)
   const time_t now = std::time(nullptr);
   const auto begin = std::chrono::steady_clock::now();
   std::vector<Segment> found;
-  if (!FetchPlaylist(now - LIVE_LOOKBACK, LIVE_LOOKBACK, found))
+  const bool xtream = XtreamActive();
+  const time_t lookback = xtream ? XTREAM_LIVE_LOOKBACK : LIVE_LOOKBACK;
+  if (xtream)
+    delaySeconds = std::max(delaySeconds, XTREAM_LIVE_DELAY);
+  if (!FetchPlaylist(now - lookback, lookback, found))
   {
     NoteOpen("live", begin, std::chrono::steady_clock::now());
     kodi::Log(ADDON_LOG_ERROR, "ArchiveReader - no live archive");
@@ -145,14 +151,24 @@ bool ArchiveReader::FetchPlaylist(time_t from, time_t span, std::vector<Segment>
   const std::string url = ArchivePlaylistUrl(m_liveUrl, from, span);
   std::vector<unsigned char> content;
   double targetDuration = 0;
-  const bool downloaded = Download(url, content, m_stop);
+  // Xtream sends the playlist and its segments from different hosts: resolve against the final URL
+  std::string effective;
+  const bool xtream = XtreamActive();
+  const bool downloaded = xtream ? DownloadResolved(url, content, m_stop, effective) : Download(url, content, m_stop);
   if (m_stop)
     return false;
   ReportServer(downloaded);
-  if (!downloaded || !ParsePlaylist(url, std::string(content.begin(), content.end()), found, targetDuration))
+  if (!downloaded || !ParsePlaylist(effective.empty() ? url : effective, std::string(content.begin(), content.end()),
+                                    found, targetDuration))
     return false;
+  // an Xtream minute still being written is left for a later extension
+  const time_t now = std::time(nullptr);
   found.erase(std::remove_if(found.begin(), found.end(),
-                             [](const Segment& segment) { return segment.start == 0 || segment.duration <= 0; }),
+                             [xtream, now](const Segment& segment)
+                             {
+                               return segment.start == 0 || segment.duration <= 0 ||
+                                      (xtream && !XtreamMinuteReady(segment.start, now));
+                             }),
               found.end());
   return !found.empty();
 }
@@ -256,6 +272,9 @@ bool ArchiveReader::Extend()
     from = m_rangeEnd;
     m_lastExtend = std::chrono::steady_clock::now();
   }
+  // Xtream: no request before the next minute can be read (a new segment comes once a minute)
+  if (XtreamActive() && !XtreamMinuteReady(from - from % 60, std::time(nullptr)))
+    return false;
   std::vector<Segment> found;
   if (!FetchPlaylist(from, std::min<time_t>(PLAYLIST_SPAN, std::time(nullptr) - from), found))
     return false;

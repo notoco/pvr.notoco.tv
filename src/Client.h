@@ -11,6 +11,7 @@
 #include "LiveReader.h"
 #include "Playlist.h"
 #include "Recorder.h"
+#include "Xtream.h"
 
 #include <atomic>
 #include <chrono>
@@ -199,6 +200,8 @@ private:
   bool m_live = false;    // live TV (with time shift when m_archive)
   LiveReader m_liveReader;
   ArchiveReader m_archiveReader;
+  XtreamArchive m_xtreamArchive; // an Xtream archive programme: one seekable file
+  bool m_xtreamFile = false;     // the programme plays from m_xtreamArchive
   std::unique_ptr<Recorder> m_recorder;
 
   std::thread m_refreshThread;
